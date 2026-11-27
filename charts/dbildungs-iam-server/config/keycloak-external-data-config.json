@@ -1,0 +1,24 @@
+{
+    "HOST": {
+        "PORT": 9095
+    },
+    "LOGGING": {
+        "DEFAULT_LOG_LEVEL": "info"
+    },
+    "DB": {
+        "USE_SSL": true
+    },
+    "REDIS": {
+        "HOST": "dbildungs-iam-redis-master.spsh.svc.cluster.local",
+        "PORT": 6379,
+        "USERNAME": "default",
+        "PASSWORD": "",
+        "USE_TLS": false
+    },
+    "HEADER_API_KEY": {
+        "INTERNAL_COMMUNICATION_API_KEY": "test123"
+    },
+    "EMAIL_MICROSERVICE": {
+        "ENDPOINT": "http://dbildungs-iam-server-email-backend:80/"
+    }
+}

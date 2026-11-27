@@ -1,0 +1,26 @@
+{
+    "HOST": {
+        "PORT": 8080
+    },
+    "LOGGING": {
+        "DEFAULT_LOG_LEVEL": "info"
+    },
+    "DB": {
+        "CLIENT_URL": "postgres://127.0.0.1:5432",
+        "DB_NAME": "dbildungs-iam-server",
+        "USE_SSL": true
+    },
+    "REDIS": {
+        "HOST": "localhost",
+        "PORT": 6379,
+        "USERNAME": "default",
+        "PASSWORD": "password",
+        "USE_TLS": false
+    },
+    "HEADER_API_KEY": {
+        "INTERNAL_COMMUNICATION_API_KEY": "api-key"
+    },
+    "EMAIL_MICROSERVICE": {
+        "ENDPOINT": "http://localhost:9091/"
+    }
+}

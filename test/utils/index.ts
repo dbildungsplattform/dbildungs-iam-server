@@ -10,3 +10,4 @@ export * from './logging-test.module.js';
 export * from './test-types.js';
 export * from './timeouts.js';
 export * from './common-test.module.js';
+export * from './keycloak-external-data-config-test.module.js';

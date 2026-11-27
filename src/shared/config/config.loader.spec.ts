@@ -5,7 +5,13 @@ import { type Mock } from 'vitest';
 import { type DeepPartial } from '../../../test/utils/index.js';
 import { RollenArt } from '../../modules/rolle/domain/rolle.enums.js';
 import { EmailAppConfig } from './email-app.config.js';
-import { JsonConfig, loadConfigFiles, loadEmailAppConfigFiles } from './index.js';
+import {
+    JsonConfig,
+    KeycloakExternalDataAppConfig,
+    loadConfigFiles,
+    loadEmailAppConfigFiles,
+    loadKeycloakExternalDataAppConfigFiles,
+} from './index.js';
 
 describe('configloader', () => {
     describe('loadConfigFiles', () => {
@@ -565,6 +571,157 @@ describe('configloader', () => {
             it('should throw', () => {
                 expect(() => loadEmailAppConfigFiles()).toThrow();
                 expect(readFileSyncSpy).toHaveBeenCalled();
+            });
+        });
+    });
+
+    describe('loadKeycloakExternalDataAppConfigFiles', () => {
+        describe('when config is valid', () => {
+            let readFileSyncSpy: Mock;
+
+            const config: DeepPartial<KeycloakExternalDataAppConfig> = {
+                HOST: {
+                    PORT: 8080,
+                },
+                LOGGING: {
+                    DEFAULT_LOG_LEVEL: 'debug',
+                },
+                DB: {
+                    CLIENT_URL: 'postgres://localhost:5432',
+                    USERNAME: 'admin',
+                    DB_NAME: 'test-db',
+                    USE_SSL: false,
+                },
+                REDIS: {
+                    HOST: 'localhost',
+                    PORT: 6379,
+                    USERNAME: 'default',
+                    USE_TLS: false,
+                },
+                HEADER_API_KEY: {
+                    INTERNAL_COMMUNICATION_API_KEY: 'test123',
+                },
+                EMAIL_MICROSERVICE: {
+                    ENDPOINT: 'http://localhost:9091/',
+                },
+            };
+
+            const secrets: DeepPartial<KeycloakExternalDataAppConfig> = {
+                DB: { SECRET: 'SuperSecretSecret' },
+                REDIS: { PASSWORD: 'password' },
+            };
+
+            beforeEach(() => {
+                readFileSyncSpy = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(config));
+                readFileSyncSpy = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(secrets));
+            });
+
+            afterEach(() => {
+                vi.clearAllMocks();
+            });
+
+            it('should return validated JsonConfig', () => {
+                vi.spyOn(fs, 'existsSync').mockReturnValueOnce(true);
+                const validatedConfig: KeycloakExternalDataAppConfig = loadKeycloakExternalDataAppConfigFiles();
+                expect(validatedConfig).toBeInstanceOf(KeycloakExternalDataAppConfig);
+                expect(readFileSyncSpy).toHaveBeenCalledTimes(2);
+            });
+        });
+        describe('when config is invalid', () => {
+            let readFileSyncSpy: Mock;
+            const config: DeepPartial<KeycloakExternalDataAppConfig> = {
+                HOST: {
+                    PORT: 1,
+                },
+                LOGGING: {
+                    DEFAULT_LOG_LEVEL: '',
+                },
+                DB: {
+                    CLIENT_URL: '',
+                    USERNAME: '',
+                    DB_NAME: '',
+                    USE_SSL: false,
+                },
+                REDIS: {
+                    HOST: '',
+                    PORT: 1,
+                    USERNAME: '',
+                    USE_TLS: false,
+                },
+                HEADER_API_KEY: {
+                    INTERNAL_COMMUNICATION_API_KEY: '',
+                },
+                EMAIL_MICROSERVICE: {
+                    ENDPOINT: '',
+                },
+            };
+
+            const secrets: DeepPartial<KeycloakExternalDataAppConfig> = {
+                DB: { SECRET: 'SuperSecretSecret' },
+                REDIS: { PASSWORD: 'password' },
+            };
+
+            beforeEach(() => {
+                readFileSyncSpy = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(config));
+                readFileSyncSpy = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(secrets));
+            });
+
+            afterEach(() => {
+                vi.clearAllMocks();
+            });
+
+            it('should throw an error for invalid config', () => {
+                expect(() => loadKeycloakExternalDataAppConfigFiles()).toThrow();
+                expect(readFileSyncSpy).toHaveBeenCalled();
+            });
+        });
+
+        describe('when there is no secrets config', () => {
+            const config: DeepPartial<KeycloakExternalDataAppConfig> = {
+                HOST: {
+                    PORT: 8080,
+                },
+                LOGGING: {
+                    DEFAULT_LOG_LEVEL: 'debug',
+                },
+                DB: {
+                    CLIENT_URL: 'postgres://localhost:5432',
+                    USERNAME: 'admin',
+                    DB_NAME: 'test-db',
+                    USE_SSL: false,
+                },
+                REDIS: {
+                    HOST: 'localhost',
+                    PORT: 6379,
+                    USERNAME: 'default',
+                    USE_TLS: false,
+                },
+                HEADER_API_KEY: {
+                    INTERNAL_COMMUNICATION_API_KEY: 'test123',
+                },
+                EMAIL_MICROSERVICE: {
+                    ENDPOINT: 'http://localhost:9091/',
+                },
+            };
+
+            beforeAll(() => {
+                vi.clearAllMocks();
+            });
+
+            afterEach(() => {
+                vi.clearAllMocks();
+            });
+
+            it("should not load the secrets file if it can't find it", () => {
+                const existsSyncSpy: Mock = vi.spyOn(fs, 'existsSync').mockImplementation((name: PathLike): boolean => {
+                    if (name === './config/keycloak-external-data-secrets.json') {
+                        return false;
+                    }
+                    throw new Error(`Unknown file ${name.toString()}`);
+                });
+                vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(config));
+                expect(() => loadKeycloakExternalDataAppConfigFiles()).toThrow();
+                expect(existsSyncSpy).toHaveBeenCalledTimes(1);
             });
         });
     });
