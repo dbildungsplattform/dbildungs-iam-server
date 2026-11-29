@@ -367,6 +367,29 @@ describe('SchulconnexPushApiClient', () => {
             expect(requestTimes[1]! - requestTimes[0]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
         });
 
+        it('should not release a burst of requests after the event loop was blocked', async () => {
+            const blockMs: number = 6 * minIntervalMs;
+            vi.mocked(httpService.request).mockImplementationOnce(() => {
+                requestTimes.push(Date.now());
+                const blockedUntil: number = Date.now() + blockMs;
+                while (Date.now() < blockedUntil) {
+                    // busy-wait to simulate an event-loop pause, so pending timers become overdue
+                }
+                return of({} as AxiosResponse);
+            });
+
+            await Promise.all(
+                ['person-1', 'person-2', 'person-3', 'person-4', 'person-5'].map((personId: string) =>
+                    throttledSut.deletePerson(registry, personId),
+                ),
+            );
+
+            expect(requestTimes).toHaveLength(5);
+            for (let i: number = 2; i < requestTimes.length; i++) {
+                expect(requestTimes[i]! - requestTimes[i - 1]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
+            }
+        });
+
         it('should throttle each registry independently', async () => {
             const otherRegistry: SchulconnexPushRegistry<true> = SchulconnexPushRegistry.construct(
                 'registry-2',

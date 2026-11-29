@@ -47,8 +47,11 @@ export class SchulconnexPushApiClient {
 
     private readonly minRequestIntervalMs: number;
 
+    /** Tail of the admission queue per registry, so only one caller at a time waits for the next send */
+    private readonly admissionQueues: Map<string, Promise<void>> = new Map();
+
     /** Earliest point in time (epoch ms) at which the next request to a registry may be sent */
-    private readonly nextRequestSlots: Map<string, number> = new Map();
+    private readonly nextAdmissions: Map<string, number> = new Map();
 
     public constructor(
         private readonly httpService: HttpService,
@@ -161,17 +164,28 @@ export class SchulconnexPushApiClient {
 
     /**
      * Spaces requests to the same registry evenly, so at most PUSH_MAX_REQUESTS_PER_SECOND are sent per registry.
-     * Slots are reserved synchronously, so concurrent callers queue up behind each other.
+     * Concurrent callers are admitted one after another. The limit is rechecked after every wake-up and the next
+     * admission is computed from the actual admission time, so delayed timers (e.g. after an event-loop pause)
+     * cannot release a burst of requests.
      */
-    private async throttle(registry: SchulconnexPushRegistry<true>): Promise<void> {
-        const now: number = Date.now();
-        const slot: number = Math.max(now, this.nextRequestSlots.get(registry.id) ?? now);
+    private throttle(registry: SchulconnexPushRegistry<true>): Promise<void> {
+        const previous: Promise<void> = this.admissionQueues.get(registry.id) ?? Promise.resolve();
+        const admission: Promise<void> = previous.then(() => this.waitForAdmission(registry.id));
 
-        this.nextRequestSlots.set(registry.id, slot + this.minRequestIntervalMs);
+        this.admissionQueues.set(registry.id, admission);
 
-        if (slot > now) {
-            await sleep(slot - now);
+        return admission;
+    }
+
+    private async waitForAdmission(registryId: string): Promise<void> {
+        const waitMs: number = (this.nextAdmissions.get(registryId) ?? 0) - Date.now();
+        if (waitMs > 0) {
+            await sleep(waitMs);
+            // Timers may fire early or late, so recheck the limit after every wake-up
+            return this.waitForAdmission(registryId);
         }
+
+        this.nextAdmissions.set(registryId, Date.now() + this.minRequestIntervalMs);
     }
 
     private async sendWithRetry(
