@@ -1,3 +1,4 @@
+import { type EntityManager, RequestContext } from '@mikro-orm/core';
 import { ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -643,6 +644,35 @@ describe('SchulconnexPushHandler', () => {
                 expect(
                     personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
                 ).not.toHaveBeenCalled();
+            });
+
+            it('should reconcile every person in its own ORM context', async () => {
+                const contexts: Map<string, EntityManager | undefined> = new Map();
+                registryRepoMock.findAll.mockImplementationOnce((): Promise<SchulconnexPushRegistry<true>[]> => {
+                    contexts.set('event', RequestContext.getEntityManager());
+                    return Promise.resolve([registry]);
+                });
+                deliveryRepoMock.findByRegistryAndPerson.mockImplementation(
+                    (_: string, id: PersonID): Promise<SchulconnexPushDelivery[]> => {
+                        contexts.set(id, RequestContext.getEntityManager());
+                        return Promise.resolve([]);
+                    },
+                );
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    affected(personId, otherPersonId),
+                );
+
+                const result: Result<void, DomainError> =
+                    await sut.handleRollenerweiterungCreatedEvent(createCreatedEvent());
+
+                expect(result).toEqual(Ok());
+                const eventContext: EntityManager | undefined = contexts.get('event');
+                const personContext: EntityManager | undefined = contexts.get(personId);
+                const otherPersonContext: EntityManager | undefined = contexts.get(otherPersonId);
+                expect(eventContext).toBeDefined();
+                expect(personContext).toBeDefined();
+                expect(otherPersonContext).toBeDefined();
+                expect(new Set([eventContext, personContext, otherPersonContext]).size).toBe(3);
             });
 
             it('should continue with the remaining persons when a person fails', async () => {

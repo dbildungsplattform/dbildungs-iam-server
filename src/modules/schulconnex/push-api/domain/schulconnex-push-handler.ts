@@ -1,4 +1,4 @@
-import { EntityManager } from '@mikro-orm/core';
+import { EntityManager, RequestContext } from '@mikro-orm/core';
 import { EnsureRequestContext } from '@mikro-orm/decorators/legacy';
 import { Injectable } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -241,8 +241,12 @@ export class SchulconnexPushHandler {
             batch = await findAffectedPersonIds(registries, afterPersonId);
 
             for (const personId of batch) {
+                // Isolated ORM context per person, so the identity map does not grow across the whole fan-out
                 // eslint-disable-next-line no-await-in-loop
-                const error: unknown = await this.reconcileAffectedPerson(personId, registries, logPrefix, keepAlive);
+                const error: unknown = await RequestContext.create(
+                    this.em,
+                    (): Promise<unknown> => this.reconcileAffectedPerson(personId, registries, logPrefix, keepAlive),
+                );
 
                 if (error !== undefined) {
                     failures.push(error);
