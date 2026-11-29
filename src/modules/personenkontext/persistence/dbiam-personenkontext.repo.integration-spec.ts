@@ -63,7 +63,6 @@ import {
     type KontextWithOrgaAndRolle,
     type PersonWithPersonenkontextIds,
     type RollenCount,
-    type RollenerweiterungGrant,
 } from './dbiam-personenkontext.repo.js';
 import { DBiamPersonenkontextRepoInternal } from './internal-dbiam-personenkontext.repo.js';
 import { PersonenkontextEntity } from './personenkontext.entity.js';
@@ -1254,80 +1253,6 @@ describe('dbiam Personenkontext Repo', () => {
             );
             expect(secondPage.map((entry: PersonWithPersonenkontextIds) => entry.personId)).toEqual(
                 sortedPersonIds.slice(2),
-            );
-        });
-    });
-
-    describe('findRollenerweiterungGrants', () => {
-        it('should return an empty array without querying for an empty query', async () => {
-            const result: RollenerweiterungGrant[] = await sut.findRollenerweiterungGrants([]);
-
-            expect(result).toEqual([]);
-        });
-
-        it('should return rollenerweiterungen at the organisation and above it for the requested rolle', async () => {
-            const sp: ServiceProvider<true> = await createAndPersistServiceProvider(em);
-            const otherSp: ServiceProvider<true> = await createAndPersistServiceProvider(em);
-            const rolle: Rolle<true> = await createRolle();
-            const otherRolle: Rolle<true> = await createRolle();
-            const land: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.LAND }),
-            );
-            const school: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.SCHULE, administriertVon: land.id }),
-            );
-            const otherSchool: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.SCHULE, administriertVon: land.id }),
-            );
-            await rollenerweiterungRepo.create(
-                DoFactory.createRollenerweiterung(false, {
-                    rolleId: rolle.id,
-                    organisationId: land.id,
-                    serviceProviderId: sp.id,
-                }),
-            );
-            await rollenerweiterungRepo.create(
-                DoFactory.createRollenerweiterung(false, {
-                    rolleId: rolle.id,
-                    organisationId: school.id,
-                    serviceProviderId: otherSp.id,
-                }),
-            );
-            await rollenerweiterungRepo.create(
-                DoFactory.createRollenerweiterung(false, {
-                    rolleId: otherRolle.id,
-                    organisationId: school.id,
-                    serviceProviderId: sp.id,
-                }),
-            );
-            await rollenerweiterungRepo.create(
-                DoFactory.createRollenerweiterung(false, {
-                    rolleId: rolle.id,
-                    organisationId: otherSchool.id,
-                    serviceProviderId: sp.id,
-                }),
-            );
-
-            const result: RollenerweiterungGrant[] = await sut.findRollenerweiterungGrants([
-                { organisationId: school.id, rolleId: rolle.id },
-            ]);
-
-            expect(result).toHaveLength(2);
-            expect(result).toEqual(
-                expect.arrayContaining([
-                    {
-                        organisationId: school.id,
-                        rolleId: rolle.id,
-                        rollenerweiterungOrganisationId: land.id,
-                        serviceProviderId: sp.id,
-                    },
-                    {
-                        organisationId: school.id,
-                        rolleId: rolle.id,
-                        rollenerweiterungOrganisationId: school.id,
-                        serviceProviderId: otherSp.id,
-                    },
-                ]),
             );
         });
     });

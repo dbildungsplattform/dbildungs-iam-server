@@ -18,37 +18,27 @@ import { KafkaPersonenkontextUpdatedEvent } from '../../../../shared/events/kafk
 import { KafkaRollenerweiterungCreatedEvent } from '../../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
-import { PersonenkontextEventKontextData } from '../../../../shared/events/personenkontext-event.types.js';
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../../shared/events/rollenerweiterung-created.event.js';
 import { RollenerweiterungDeletedEvent } from '../../../../shared/events/rollenerweiterung-deleted.event.js';
-import {
-    OrganisationID,
-    PersonenkontextID,
-    PersonID,
-    RolleID,
-    ServiceProviderID,
-} from '../../../../shared/types/aggregate-ids.types.js';
+import { PersonenkontextID, PersonID } from '../../../../shared/types/aggregate-ids.types.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
 import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
-import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
 import { PersonEmailResponse } from '../../../person/api/person-email-response.js';
+import { Person } from '../../../person/domain/person.js';
 import { PersonRepository } from '../../../person/persistence/person.repository.js';
 import {
     DBiamPersonenkontextRepo,
     KontextWithOrgaAndRolle,
-    OrganisationAndRolle,
     PersonWithPersonenkontextIds,
-    RollenerweiterungGrant,
 } from '../../../personenkontext/persistence/dbiam-personenkontext.repo.js';
-import { Rolle } from '../../../rolle/domain/rolle.js';
-import { RolleRepo } from '../../../rolle/repo/rolle.repo.js';
-import { PersonenInfoData } from '../../domain/personeninfo/personeninfo-data.js';
 import { SchulconnexPushAdapter } from '../adapter/domain/schulconnex-push.adapter.js';
+import { SchulconnexPushDeliveryRepo } from '../persistence/schulconnex-push-delivery.repo.js';
 import { SchulconnexPushRegistryRepo } from '../persistence/schulconnex-push-registry.repo.js';
+import { SchulconnexPushDelivery } from './schulconnex-push-delivery.js';
 import { SchulconnexPushRegistry } from './schulconnex-push-registry.js';
 
 type EmailSource =
@@ -60,19 +50,30 @@ type EmailSource =
           type: 'resolver';
       };
 
+/**
+ * - `sync`: push Personenkontexte that are not confirmed as delivered yet, delete the ones that lost access
+ * - `refresh`: like `sync`, but push all Personenkontexte with access, e.g. because the email or the locks changed
+ */
+type ReconcileMode = 'sync' | 'refresh';
+
+type PushData = {
+    person: Person<true>;
+    userLocks: UserLock[];
+    email: Option<PersonEmailResponse>;
+};
+
 export type KeepAliveFn = () => void;
 
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
-type RollenerweiterungChange = 'created' | 'deleted';
-
-/** Keys of `organisationId|rolleId|serviceProviderId` granted through Rollenerweiterungen */
-type RollenerweiterungGrantKeys = Set<string>;
-
-function grantKey(organisationId: OrganisationID, rolleId: RolleID, serviceProviderId: ServiceProviderID): string {
-    return `${organisationId}|${rolleId}|${serviceProviderId}`;
-}
-
+/**
+ * Pushes persons and their Personenkontexte to the registries of the service providers they have access to.
+ *
+ * Every event reconciles the affected persons: the Personenkontexte that currently grant access to a registry's
+ * service provider are compared with the recorded deliveries to that registry. The decision does not depend on the
+ * event payload or on the order in which events are consumed, so concurrent changes (e.g. a Personenkontext and the
+ * Rollenerweiterung granting it being deleted before either event is processed) cannot leave stale data behind.
+ */
 @Injectable()
 export class SchulconnexPushHandler {
     private readonly personUpdateMutexes: Map<PersonID, Mutex> = new Map();
@@ -82,7 +83,7 @@ export class SchulconnexPushHandler {
     public constructor(
         private readonly logger: ClassLogger,
         private readonly registryRepo: SchulconnexPushRegistryRepo,
-        private readonly rolleRepo: RolleRepo,
+        private readonly deliveryRepo: SchulconnexPushDeliveryRepo,
         private readonly personRepo: PersonRepository,
         private readonly personenkontextRepo: DBiamPersonenkontextRepo,
         private readonly userLockRepo: UserLockRepository,
@@ -101,13 +102,16 @@ export class SchulconnexPushHandler {
         event: PersonenkontextUpdatedEvent,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        const logPrefix: string = `[EventID: ${event.eventID}] ` + `Schulconnex push for person ${event.person.id}`;
+        this.logger.info(
+            `[EventID: ${event.eventID}] Received PersonenkontextUpdatedEvent for person ${event.person.id}`,
+        );
 
-        this.logger.info(`${logPrefix}: Received PersonenkontextUpdatedEvent`);
-
-        return this.runExclusiveForPerson(
+        return this.reconcilePersonWithAllRegistries(
             event.person.id,
-            (): Promise<Result<void, DomainError>> => this.handlePersonenkontextUpdatedEventExclusive(event, keepAlive),
+            event.eventID,
+            'sync',
+            { type: 'resolver' },
+            keepAlive,
         );
     }
 
@@ -119,24 +123,19 @@ export class SchulconnexPushHandler {
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         this.logger.info(
-            `[EventID: ${event.eventID}] ` +
-                `Received EmailMicroserviceAddressChangedEvent for person ${event.personId}`,
+            `[EventID: ${event.eventID}] Received EmailMicroserviceAddressChangedEvent for person ${event.personId}`,
         );
 
         const email: Option<PersonEmailResponse> = event.newPrimaryAddress
-            ? {
-                  address: event.newPrimaryAddress,
-                  status: EmailAddressStatus.ENABLED,
-              }
+            ? new PersonEmailResponse(EmailAddressStatus.ENABLED, event.newPrimaryAddress)
             : undefined;
 
-        return this.updatePersonenkontexte(
+        // Do not fall back to the resolver: undefined indicates that the primary email was removed and must stay removed
+        return this.reconcilePersonWithAllRegistries(
             event.personId,
             event.eventID,
-            {
-                type: 'event',
-                email,
-            },
+            'refresh',
+            { type: 'event', email },
             keepAlive,
         );
     }
@@ -149,19 +148,19 @@ export class SchulconnexPushHandler {
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         this.logger.info(
-            `[EventID: ${event.eventID}] ` + `Received LocksForPersonChangedEvent for person ${event.personId}`,
+            `[EventID: ${event.eventID}] Received LocksForPersonChangedEvent for person ${event.personId}`,
         );
 
-        return this.updatePersonenkontexte(
+        return this.reconcilePersonWithAllRegistries(
             event.personId,
             event.eventID,
-            {
-                type: 'resolver',
-            },
+            'refresh',
+            { type: 'resolver' },
             keepAlive,
         );
     }
 
+    /** Persons holding the rolle at the organisation (or below it) may gain access */
     @KafkaEventHandler(KafkaRollenerweiterungCreatedEvent)
     @EventHandler(RollenerweiterungCreatedEvent)
     @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
@@ -169,9 +168,27 @@ export class SchulconnexPushHandler {
         event: RollenerweiterungCreatedEvent,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        return this.handleRollenerweiterungEvent(event, 'created', keepAlive);
+        return this.handleRollenerweiterungEvent(
+            event,
+            async (_: SchulconnexPushRegistry<true>[], afterPersonId?: PersonID): Promise<PersonID[]> => {
+                const batch: PersonWithPersonenkontextIds[] =
+                    await this.personenkontextRepo.findNonKlassenKontexteWithRolleInOrganisationTree(
+                        event.organisationId,
+                        event.rolleId,
+                        this.maxBatchSize,
+                        afterPersonId,
+                    );
+
+                return batch.map((affected: PersonWithPersonenkontextIds) => affected.personId);
+            },
+            keepAlive,
+        );
     }
 
+    /**
+     * Persons with deliveries for the rolle at the organisation (or below it) may lose access. The deliveries are used
+     * instead of the current Personenkontexte, as these may already have been deleted as well.
+     */
     @KafkaEventHandler(KafkaRollenerweiterungDeletedEvent)
     @EventHandler(RollenerweiterungDeletedEvent)
     @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
@@ -179,17 +196,26 @@ export class SchulconnexPushHandler {
         event: RollenerweiterungDeletedEvent,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        return this.handleRollenerweiterungEvent(event, 'deleted', keepAlive);
+        return this.handleRollenerweiterungEvent(
+            event,
+            (registries: SchulconnexPushRegistry<true>[], afterPersonId?: PersonID): Promise<PersonID[]> =>
+                this.deliveryRepo.findPersonIdsWithRolleInOrganisationTree(
+                    registries.map((registry: SchulconnexPushRegistry<true>) => registry.id),
+                    event.organisationId,
+                    event.rolleId,
+                    this.maxBatchSize,
+                    afterPersonId,
+                ),
+            keepAlive,
+        );
     }
 
-    /**
-     * Every person holding the rolle at the organisation (or below it) is affected. The decision what to push is
-     * based on the current state, so remaining access through direct Angebotszuweisungen or other
-     * Rollenerweiterungen prevents deletions and duplicate creations.
-     */
     private async handleRollenerweiterungEvent(
         event: RollenerweiterungEvent,
-        change: RollenerweiterungChange,
+        findAffectedPersonIds: (
+            registries: SchulconnexPushRegistry<true>[],
+            afterPersonId?: PersonID,
+        ) => Promise<PersonID[]>,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         const logPrefix: string =
@@ -208,34 +234,22 @@ export class SchulconnexPushHandler {
 
         const failures: unknown[] = [];
         let afterPersonId: PersonID | undefined;
-        let batch: PersonWithPersonenkontextIds[];
+        let batch: PersonID[];
 
         do {
             // eslint-disable-next-line no-await-in-loop
-            batch = await this.personenkontextRepo.findNonKlassenKontexteWithRolleInOrganisationTree(
-                event.organisationId,
-                event.rolleId,
-                this.maxBatchSize,
-                afterPersonId,
-            );
+            batch = await findAffectedPersonIds(registries, afterPersonId);
 
-            for (const affected of batch) {
+            for (const personId of batch) {
                 // eslint-disable-next-line no-await-in-loop
-                const error: unknown = await this.pushRollenerweiterungEventForPerson(
-                    event,
-                    change,
-                    affected,
-                    registries,
-                    logPrefix,
-                    keepAlive,
-                );
+                const error: unknown = await this.reconcileAffectedPerson(personId, registries, logPrefix, keepAlive);
 
                 if (error !== undefined) {
                     failures.push(error);
                 }
             }
 
-            afterPersonId = batch.at(-1)?.personId;
+            afterPersonId = batch.at(-1);
         } while (batch.length >= this.maxBatchSize);
 
         this.logger.info(`${logPrefix}: Processed event`);
@@ -243,246 +257,221 @@ export class SchulconnexPushHandler {
         return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
     }
 
-    /** Returns the error if pushing failed for the person, so the remaining persons can still be processed */
-    private async pushRollenerweiterungEventForPerson(
-        event: RollenerweiterungEvent,
-        change: RollenerweiterungChange,
-        affected: PersonWithPersonenkontextIds,
+    /** Returns the error if reconciling failed for the person, so the remaining persons can still be processed */
+    private async reconcileAffectedPerson(
+        personId: PersonID,
         registries: SchulconnexPushRegistry<true>[],
         logPrefix: string,
         keepAlive?: KeepAliveFn,
     ): Promise<unknown> {
-        let error: unknown;
-
-        try {
-            const result: Result<void, DomainError> = await this.runExclusiveForPerson(
-                affected.personId,
-                (): Promise<Result<void, DomainError>> =>
-                    change === 'created'
-                        ? this.pushRollenerweiterungCreation(event, affected, registries, logPrefix, keepAlive)
-                        : this.pushRollenerweiterungDeletion(event, affected, registries, logPrefix, keepAlive),
-            );
-
-            error = result.ok ? undefined : result.error;
-        } catch (err: unknown) {
-            error = err;
-        }
-
-        if (error !== undefined) {
-            this.logger.logUnknownAsError(`${logPrefix}: Push for person ${affected.personId} failed`, error);
-        }
+        const result: Result<void, DomainError> = await this.reconcilePerson(
+            personId,
+            registries,
+            `${logPrefix}: person ${personId}`,
+            'sync',
+            { type: 'resolver' },
+            keepAlive,
+        );
 
         keepAlive?.();
 
-        return error;
+        return result.ok ? undefined : result.error;
     }
 
-    private async pushRollenerweiterungCreation(
-        event: RollenerweiterungEvent,
-        affected: PersonWithPersonenkontextIds,
-        registries: SchulconnexPushRegistry<true>[],
-        logPrefix: string,
+    private async reconcilePersonWithAllRegistries(
+        personId: PersonID,
+        eventId: string,
+        mode: ReconcileMode,
+        emailSource: EmailSource,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        const current: KontextWithOrgaAndRolle[] =
-            await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
-                affected.personId,
-                event.serviceProviderId,
-            );
-
-        const affectedIds: Set<PersonenkontextID> = new Set(affected.personenkontextIds);
-        // Push all affected kontexte, even if other grants exist: their events may not have been processed yet,
-        // so the current state does not tell what has already been delivered. Upserts are idempotent.
-        const gained: KontextWithOrgaAndRolle[] = current.filter((kontext: KontextWithOrgaAndRolle) =>
-            affectedIds.has(kontext.personenkontext.id),
-        );
-
-        if (gained.length === 0) {
-            return Ok();
-        }
-
-        const data: Result<PersonenInfoData, DomainError> = await this.loadPushData(affected.personId);
-
-        if (!data.ok) {
-            return data;
-        }
-
-        return this.pushToRegistries(
-            registries,
-            `${logPrefix}: person ${affected.personId}`,
-            async (registry: SchulconnexPushRegistry<true>): Promise<Result<void, DomainError>> => {
-                // Always upsert the person: whether it was provisioned before cannot be derived from the current
-                // state, since other unprocessed events may already have granted further kontexte
-                const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(
-                    registry,
-                    data.value.person,
-                );
-                keepAlive?.();
-                if (!personResult.ok) {
-                    return personResult;
-                }
-
-                for (const kontext of gained) {
-                    // eslint-disable-next-line no-await-in-loop
-                    const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
-                        registry,
-                        kontext,
-                        data.value.userLocks,
-                        data.value.email,
-                    );
-                    keepAlive?.();
-                    if (!result.ok) {
-                        return result;
-                    }
-                }
-
-                return Ok();
-            },
-        );
-    }
-
-    private async pushRollenerweiterungDeletion(
-        event: RollenerweiterungEvent,
-        affected: PersonWithPersonenkontextIds,
-        registries: SchulconnexPushRegistry<true>[],
-        logPrefix: string,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        const current: KontextWithOrgaAndRolle[] =
-            await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
-                affected.personId,
-                event.serviceProviderId,
-            );
-
-        const currentIds: Set<PersonenkontextID> = new Set(
-            current.map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
-        );
-        const lost: PersonenkontextID[] = affected.personenkontextIds.filter(
-            (id: PersonenkontextID) => !currentIds.has(id),
-        );
-
-        if (lost.length === 0) {
-            return Ok();
-        }
-
-        return this.pushToRegistries(
-            registries,
-            `${logPrefix}: person ${affected.personId}`,
-            async (registry: SchulconnexPushRegistry<true>): Promise<Result<void, DomainError>> => {
-                for (const personenkontextId of lost) {
-                    // eslint-disable-next-line no-await-in-loop
-                    const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
-                        registry,
-                        affected.personId,
-                        personenkontextId,
-                    );
-                    keepAlive?.();
-                    if (!result.ok) {
-                        return result;
-                    }
-                }
-
-                if (current.length > 0) {
-                    return Ok();
-                }
-
-                const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, affected.personId);
-                keepAlive?.();
-                return result;
-            },
-        );
-    }
-
-    private async pushToRegistries(
-        registries: SchulconnexPushRegistry<true>[],
-        logPrefix: string,
-        push: (registry: SchulconnexPushRegistry<true>) => Promise<Result<void, DomainError>>,
-    ): Promise<Result<void, DomainError>> {
-        const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
-            registries.map(push),
-        );
-
-        const failures: unknown[] = this.collectAndLogFailures(results, registries, logPrefix);
-
-        return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
-    }
-
-    private async handlePersonenkontextUpdatedEventExclusive(
-        event: PersonenkontextUpdatedEvent,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        const logPrefix: string = `[EventID: ${event.eventID}] ` + `Schulconnex push for person ${event.person.id}`;
-
         const registries: SchulconnexPushRegistry<true>[] = await this.registryRepo.findAll();
 
         if (registries.length === 0) {
             return Ok();
         }
 
-        const rolleIds: RolleID[] = [
-            ...new Set(
-                [...event.newKontexte, ...event.removedKontexte, ...event.currentKontexte]
-                    .filter((pk: PersonenkontextEventKontextData) => pk.orgaTyp !== OrganisationsTyp.KLASSE)
-                    .map((pk: PersonenkontextEventKontextData) => pk.rolleId),
-            ),
-        ];
-
-        const [rollen, grantKeys]: [Map<RolleID, Rolle<true>>, RollenerweiterungGrantKeys] = await Promise.all([
-            this.rolleRepo.findByIds(rolleIds),
-            this.findRollenerweiterungGrantKeys(event),
-        ]);
-
-        const relevantRegistries: SchulconnexPushRegistry<true>[] = registries.filter(
-            (registry: SchulconnexPushRegistry<true>) =>
-                this.hasRelevantKontextForRegistry(registry, rollen, grantKeys, event),
+        return this.reconcilePerson(
+            personId,
+            registries,
+            `[EventID: ${eventId}] Schulconnex push for person ${personId}`,
+            mode,
+            emailSource,
+            keepAlive,
         );
-
-        const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
-            relevantRegistries.map((registry: SchulconnexPushRegistry<true>) =>
-                this.pushPersonenkontextUpdatedEventToRegistry(event, registry, rollen, grantKeys, keepAlive),
-            ),
-        );
-
-        const failures: unknown[] = this.collectAndLogFailures(results, relevantRegistries, logPrefix);
-
-        return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
     }
 
-    private async findRollenerweiterungGrantKeys(
-        event: PersonenkontextUpdatedEvent,
-    ): Promise<RollenerweiterungGrantKeys> {
-        const query: Map<string, OrganisationAndRolle> = new Map();
+    private async reconcilePerson(
+        personId: PersonID,
+        registries: SchulconnexPushRegistry<true>[],
+        logPrefix: string,
+        mode: ReconcileMode,
+        emailSource: EmailSource,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        return this.runExclusiveForPerson(personId, async (): Promise<Result<void, DomainError>> => {
+            let pushData: Promise<Result<PushData, DomainError>> | undefined;
+            const loadPushData = (): Promise<Result<PushData, DomainError>> =>
+                (pushData ??= this.loadPushData(personId, emailSource));
 
-        for (const pk of [...event.newKontexte, ...event.removedKontexte, ...event.currentKontexte]) {
-            if (pk.orgaTyp !== OrganisationsTyp.KLASSE) {
-                query.set(`${pk.orgaId}|${pk.rolleId}`, { organisationId: pk.orgaId, rolleId: pk.rolleId });
+            const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
+                registries.map(
+                    (registry: SchulconnexPushRegistry<true>): Promise<Result<void, DomainError>> =>
+                        this.reconcileRegistry(personId, registry, mode, loadPushData, keepAlive),
+                ),
+            );
+
+            const failures: unknown[] = this.collectAndLogFailures(results, registries, logPrefix);
+
+            return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
+        });
+    }
+
+    private async reconcileRegistry(
+        personId: PersonID,
+        registry: SchulconnexPushRegistry<true>,
+        mode: ReconcileMode,
+        loadPushData: () => Promise<Result<PushData, DomainError>>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const [desired, deliveries]: [KontextWithOrgaAndRolle[], SchulconnexPushDelivery[]] = await Promise.all([
+            this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                personId,
+                registry.serviceProviderId,
+            ),
+            this.deliveryRepo.findByRegistryAndPerson(registry.id, personId),
+        ]);
+
+        const confirmedIds: Set<PersonenkontextID> = new Set(
+            deliveries
+                .filter((delivery: SchulconnexPushDelivery) => delivery.confirmed)
+                .map((delivery: SchulconnexPushDelivery) => delivery.personenkontextId),
+        );
+        const toUpsert: KontextWithOrgaAndRolle[] =
+            mode === 'refresh'
+                ? desired
+                : desired.filter((kontext: KontextWithOrgaAndRolle) => !confirmedIds.has(kontext.personenkontext.id));
+
+        if (toUpsert.length > 0) {
+            const upsertResult: Result<void, DomainError> = await this.upsertKontexte(
+                registry,
+                toUpsert,
+                confirmedIds.size === 0,
+                loadPushData,
+                keepAlive,
+            );
+
+            if (!upsertResult.ok) {
+                return upsertResult;
             }
         }
 
-        const grants: RollenerweiterungGrant[] = await this.personenkontextRepo.findRollenerweiterungGrants([
-            ...query.values(),
-        ]);
-
-        return new Set(
-            grants.map((grant: RollenerweiterungGrant) =>
-                grantKey(grant.organisationId, grant.rolleId, grant.serviceProviderId),
-            ),
+        const desiredIds: Set<PersonenkontextID> = new Set(
+            desired.map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
         );
+        const stale: PersonenkontextID[] = deliveries
+            .map((delivery: SchulconnexPushDelivery) => delivery.personenkontextId)
+            .filter((id: PersonenkontextID) => !desiredIds.has(id));
+
+        return this.deleteStaleKontexte(personId, registry, stale, desired.length === 0, keepAlive);
     }
 
-    private hasRelevantKontextForRegistry(
+    private async upsertKontexte(
         registry: SchulconnexPushRegistry<true>,
-        rollen: Map<RolleID, Rolle<true>>,
-        grantKeys: RollenerweiterungGrantKeys,
-        event: PersonenkontextUpdatedEvent,
-    ): boolean {
-        const filter: (pk: PersonenkontextEventKontextData) => boolean = this.createRegistryKontextFilter(
-            registry,
-            rollen,
-            grantKeys,
+        kontexte: KontextWithOrgaAndRolle[],
+        upsertPerson: boolean,
+        loadPushData: () => Promise<Result<PushData, DomainError>>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const data: Result<PushData, DomainError> = await loadPushData();
+
+        if (!data.ok) {
+            return data;
+        }
+
+        // Recorded before pushing, so the Personenkontexte are deleted later even if the push fails after reaching the target
+        await this.deliveryRepo.addPending(
+            kontexte.map((kontext: KontextWithOrgaAndRolle) => ({
+                registryId: registry.id,
+                personId: kontext.personenkontext.personId,
+                personenkontextId: kontext.personenkontext.id,
+                organisationId: kontext.personenkontext.organisationId,
+                rolleId: kontext.personenkontext.rolleId,
+            })),
         );
 
-        return [...event.newKontexte, ...event.removedKontexte, ...event.currentKontexte].some(filter);
+        if (upsertPerson) {
+            const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, data.value.person);
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        for (const kontext of kontexte) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
+                registry,
+                kontext,
+                data.value.userLocks,
+                data.value.email,
+            );
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+
+            // eslint-disable-next-line no-await-in-loop
+            await this.deliveryRepo.confirm(registry.id, kontext.personenkontext.id);
+        }
+
+        return Ok();
+    }
+
+    /**
+     * Deliveries are only removed after the target system accepted the deletion. When no Personenkontext is left, the
+     * person is deleted as well and the deliveries are kept until then, so a failed person deletion is retried.
+     */
+    private async deleteStaleKontexte(
+        personId: PersonID,
+        registry: SchulconnexPushRegistry<true>,
+        stale: PersonenkontextID[],
+        deletePerson: boolean,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        if (stale.length === 0) {
+            return Ok();
+        }
+
+        for (const personenkontextId of stale) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
+                registry,
+                personId,
+                personenkontextId,
+            );
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+
+            if (!deletePerson) {
+                // eslint-disable-next-line no-await-in-loop
+                await this.deliveryRepo.remove(registry.id, [personenkontextId]);
+            }
+        }
+
+        if (deletePerson) {
+            const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, personId);
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+
+            await this.deliveryRepo.remove(registry.id, stale);
+        }
+
+        return Ok();
     }
 
     private collectAndLogFailures(
@@ -511,259 +500,42 @@ export class SchulconnexPushHandler {
         return failures;
     }
 
-    private async pushPersonenkontextUpdatedEventToRegistry(
-        event: PersonenkontextUpdatedEvent,
-        registry: SchulconnexPushRegistry<true>,
-        rollen: Map<RolleID, Rolle<true>>,
-        grantKeys: RollenerweiterungGrantKeys,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        const filter: (pk: PersonenkontextEventKontextData) => boolean = this.createRegistryKontextFilter(
-            registry,
-            rollen,
-            grantKeys,
-        );
-
-        const newKontexte: PersonenkontextEventKontextData[] = event.newKontexte.filter(filter);
-
-        const removedKontexte: PersonenkontextEventKontextData[] = event.removedKontexte.filter(filter);
-
-        const currentKontexte: PersonenkontextEventKontextData[] = event.currentKontexte.filter(filter);
-
-        if (newKontexte.length === 0 && removedKontexte.length === 0) {
-            return Ok();
-        }
-
-        const newIds: Set<PersonenkontextID> = new Set(newKontexte.map((pk: PersonenkontextEventKontextData) => pk.id));
-
-        const hadRelevantKontexte: boolean = this.hadRelevantKontexteBefore(removedKontexte, currentKontexte, newIds);
-
-        const kontexteToUpsert: PersonenkontextEventKontextData[] = hadRelevantKontexte ? newKontexte : currentKontexte;
-
-        const creationResult: Result<void, DomainError> = await this.handleCreation(
-            event,
-            kontexteToUpsert,
-            hadRelevantKontexte,
-            registry,
-            keepAlive,
-        );
-
-        if (!creationResult.ok) {
-            return creationResult;
-        }
-
-        return this.handleDeletion(event, removedKontexte, currentKontexte, hadRelevantKontexte, registry, keepAlive);
-    }
-
-    private async handleDeletion(
-        event: PersonenkontextUpdatedEvent,
-        removedKontexte: PersonenkontextEventKontextData[],
-        currentKontexte: PersonenkontextEventKontextData[],
-        hadRelevantKontexte: boolean,
-        registry: SchulconnexPushRegistry<true>,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        for (const pk of removedKontexte) {
-            // eslint-disable-next-line no-await-in-loop
-            const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
-                registry,
-                event.person.id,
-                pk.id,
-            );
-            keepAlive?.();
-            if (!result.ok) {
-                return result;
-            }
-        }
-
-        if (hadRelevantKontexte && currentKontexte.length === 0) {
-            const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, event.person.id);
-            keepAlive?.();
-            return result;
-        }
-
-        return Ok();
-    }
-
-    private async handleCreation(
-        event: PersonenkontextUpdatedEvent,
-        kontexteToUpsert: PersonenkontextEventKontextData[],
-        hadRelevantKontexte: boolean,
-        registry: SchulconnexPushRegistry<true>,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        if (kontexteToUpsert.length === 0) {
-            return Ok();
-        }
-
-        const data: Result<PersonenInfoData, DomainError> = await this.loadPushData(event.person.id);
-
-        if (!data.ok) {
-            return data;
-        }
-
-        const kontexte: KontextWithOrgaAndRolle[] = [];
-
-        for (const pk of kontexteToUpsert) {
-            const kontext: Option<KontextWithOrgaAndRolle> = data.value.kontexteWithOrgaAndRolle.find(
-                (candidate: KontextWithOrgaAndRolle) => candidate.personenkontext.id === pk.id,
-            );
-
-            if (!kontext) {
-                return Err(new SchulconnexPushError(`Personenkontext ${pk.id} not found`));
-            }
-
-            kontexte.push(kontext);
-        }
-
-        if (!hadRelevantKontexte) {
-            const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, data.value.person);
-            keepAlive?.();
-            if (!result.ok) {
-                return result;
-            }
-        }
-
-        for (const kontext of kontexte) {
-            // eslint-disable-next-line no-await-in-loop
-            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
-                registry,
-                kontext,
-                data.value.userLocks,
-                data.value.email,
-            );
-            keepAlive?.();
-            if (!result.ok) {
-                return result;
-            }
-        }
-
-        return Ok();
-    }
-
-    private hadRelevantKontexteBefore(
-        removedKontexte: PersonenkontextEventKontextData[],
-        currentKontexte: PersonenkontextEventKontextData[],
-        newIds: Set<PersonenkontextID>,
-    ): boolean {
-        return (
-            removedKontexte.length > 0 ||
-            currentKontexte.some((pk: PersonenkontextEventKontextData) => !newIds.has(pk.id))
-        );
-    }
-
-    private createRegistryKontextFilter(
-        registry: SchulconnexPushRegistry<true>,
-        rollen: Map<RolleID, Rolle<true>>,
-        grantKeys: RollenerweiterungGrantKeys,
-    ): (pk: PersonenkontextEventKontextData) => boolean {
-        return (pk: PersonenkontextEventKontextData): boolean =>
-            pk.orgaTyp !== OrganisationsTyp.KLASSE &&
-            (rollen.get(pk.rolleId)?.serviceProviderIds.includes(registry.serviceProviderId) === true ||
-                grantKeys.has(grantKey(pk.orgaId, pk.rolleId, registry.serviceProviderId)));
-    }
-
-    private async loadPushData(personId: PersonID): Promise<Result<PersonenInfoData, DomainError>> {
-        const [person, kontexteWithOrgaAndRolle, userLocks, emails]: [
-            Option<PersonenInfoData['person']>,
-            PersonenInfoData['kontexteWithOrgaAndRolle'],
-            PersonenInfoData['userLocks'],
-            Result<Map<PersonID, PersonenInfoData['email']>, DomainError>,
+    private async loadPushData(personId: PersonID, emailSource: EmailSource): Promise<Result<PushData, DomainError>> {
+        const [person, userLocks, email]: [
+            Option<Person<true>>,
+            UserLock[],
+            Result<Option<PersonEmailResponse>, DomainError>,
         ] = await Promise.all([
             this.personRepo.findById(personId),
-            this.personenkontextRepo.findByPersonWithOrgaAndRolle(personId),
             this.userLockRepo.findByPersonId(personId),
-            this.emailResolverService.findEmailsBySpshPersons([personId]),
+            this.loadEmail(personId, emailSource),
         ]);
 
         if (!person) {
             return Err(new SchulconnexPushError(`Person ${personId} not found`));
         }
 
-        if (!emails.ok) {
-            return emails;
+        if (!email.ok) {
+            return email;
         }
 
-        return Ok({
-            person,
-            kontexteWithOrgaAndRolle,
-            userLocks,
-            email: emails.value.get(personId),
-        });
+        return Ok({ person, userLocks, email: email.value });
     }
 
-    private async updatePersonenkontexte(
+    private async loadEmail(
         personId: PersonID,
-        eventId: string,
         emailSource: EmailSource,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        return this.runExclusiveForPerson(
-            personId,
-            (): Promise<Result<void, DomainError>> =>
-                this.updatePersonenkontexteExclusive(personId, eventId, emailSource, keepAlive),
-        );
-    }
-
-    private async updatePersonenkontexteExclusive(
-        personId: PersonID,
-        eventId: string,
-        emailSource: EmailSource,
-        keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
-        // Do not fall back to the resolver for email change events: undefined indicates that the primary email was removed and must stay removed.
-        const emailPromise: Promise<Option<PersonEmailResponse>> =
-            emailSource.type === 'event'
-                ? Promise.resolve(emailSource.email)
-                : this.emailResolverService.findEmailBySpshPerson(personId);
-
-        const [registries, userLocks, email]: [
-            SchulconnexPushRegistry<true>[],
-            UserLock[],
-            Option<PersonEmailResponse>,
-        ] = await Promise.all([this.registryRepo.findAll(), this.userLockRepo.findByPersonId(personId), emailPromise]);
-
-        const errors: DomainError[] = [];
-
-        for (const registry of registries) {
-            const kontexte: KontextWithOrgaAndRolle[] =
-                // eslint-disable-next-line no-await-in-loop
-                await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
-                    personId,
-                    registry.serviceProviderId,
-                );
-
-            for (const kontext of kontexte) {
-                // eslint-disable-next-line no-await-in-loop
-                const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
-                    registry,
-                    kontext,
-                    userLocks,
-                    email,
-                );
-                keepAlive?.();
-
-                if (!result.ok) {
-                    errors.push(result.error);
-
-                    this.logger.logUnknownAsError(
-                        `[EventID: ${eventId}] ` +
-                            `Could not update Personenkontext ` +
-                            `${kontext.personenkontext.id} ` +
-                            `for person ${personId}`,
-                        result.error,
-                    );
-                }
-            }
+    ): Promise<Result<Option<PersonEmailResponse>, DomainError>> {
+        if (emailSource.type === 'event') {
+            return Ok(emailSource.email);
         }
 
-        if (errors.length > 0) {
-            return Err(
-                new SchulconnexPushError(`Could not update all Personenkontexte ` + `for person ${personId}`, errors),
-            );
-        }
+        const emails: Result<
+            Map<PersonID, Option<PersonEmailResponse>>,
+            DomainError
+        > = await this.emailResolverService.findEmailsBySpshPersons([personId]);
 
-        return Ok();
+        return emails.ok ? Ok(emails.value.get(personId)) : emails;
     }
 
     private async runExclusiveForPerson(

@@ -55,17 +55,6 @@ export type ExternalPkData = {
     serviceProvider?: ServiceProvider<true>[];
 };
 
-export type OrganisationAndRolle = {
-    organisationId: OrganisationID;
-    rolleId: RolleID;
-};
-
-/** A ServiceProvider granted to an organisation/rolle combination by a Rollenerweiterung at the organisation or above */
-export type RollenerweiterungGrant = OrganisationAndRolle & {
-    rollenerweiterungOrganisationId: OrganisationID;
-    serviceProviderId: ServiceProviderID;
-};
-
 export type PersonWithPersonenkontextIds = {
     personId: PersonID;
     personenkontextIds: PersonenkontextID[];
@@ -744,64 +733,6 @@ export class DBiamPersonenkontextRepo {
 
         return (kontexteByPerson.get(personId) ?? []).filter(
             (kontext: KontextWithOrgaAndRolle) => kontext.organisation.typ !== OrganisationsTyp.KLASSE,
-        );
-    }
-
-    /**
-     * Resolves which Rollenerweiterungen apply to the given organisation/rolle combinations. A Rollenerweiterung
-     * applies to its organisation and to every organisation below it (administriert_von), like in
-     * PersonenkontextErweitertVirtualEntity. Works for deleted Personenkontexte, as only organisation and rolle are needed.
-     */
-    public async findRollenerweiterungGrants(query: OrganisationAndRolle[]): Promise<RollenerweiterungGrant[]> {
-        if (query.length === 0) {
-            return [];
-        }
-
-        const values: string = query.map(() => '(CAST(? AS uuid), CAST(? AS uuid))').join(', ');
-        const sqlQuery: string = `
-            WITH RECURSIVE
-            requested (organisation_id, rolle_id) AS (VALUES ${values}),
-            ancestors AS (
-                SELECT r.organisation_id, r.rolle_id, r.organisation_id AS ancestor_id
-                FROM requested r
-                UNION
-                SELECT a.organisation_id, a.rolle_id, o.administriert_von AS ancestor_id
-                FROM ancestors a
-                    INNER JOIN public.organisation o ON o.id = a.ancestor_id
-                WHERE o.administriert_von IS NOT NULL
-            )
-            SELECT DISTINCT
-                a.organisation_id AS organisation_id,
-                a.rolle_id AS rolle_id,
-                re.organisation_id AS rollenerweiterung_organisation_id,
-                re.service_provider_id AS service_provider_id
-            FROM ancestors a
-                INNER JOIN public.rollenerweiterung re
-                    ON re.organisation_id = a.ancestor_id AND re.rolle_id = a.rolle_id
-        `;
-
-        const rows: {
-            organisation_id: OrganisationID;
-            rolle_id: RolleID;
-            rollenerweiterung_organisation_id: OrganisationID;
-            service_provider_id: ServiceProviderID;
-        }[] = await this.em.execute(
-            sqlQuery,
-            query.flatMap(({ organisationId, rolleId }: OrganisationAndRolle) => [organisationId, rolleId]),
-        );
-
-        return rows.map(
-            (row: {
-                organisation_id: OrganisationID;
-                rolle_id: RolleID;
-                rollenerweiterung_organisation_id: OrganisationID;
-                service_provider_id: ServiceProviderID;
-            }) => ({
-                organisationId: row.organisation_id,
-                rolleId: row.rolle_id,
-                rollenerweiterungOrganisationId: row.rollenerweiterung_organisation_id,
-                serviceProviderId: row.service_provider_id,
-            }),
         );
     }
 
