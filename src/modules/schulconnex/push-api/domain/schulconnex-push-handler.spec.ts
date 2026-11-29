@@ -1346,7 +1346,8 @@ describe('SchulconnexPushHandler', () => {
                 expect(keepAlive).toHaveBeenCalledTimes(3);
             });
 
-            it('should only create the contexts when the person already has access through another context', async () => {
+            it('should create the person before the contexts even when another context already grants access', async () => {
+                // otherKontext may stem from another rollenerweiterung whose event has not been processed yet
                 mockAffected({ personId: person.id, personenkontextIds: [affectedKontext.personenkontext.id] });
                 personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
                     otherKontext,
@@ -1357,13 +1358,14 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungCreatedEvent(createCreatedEvent());
 
                 expect(result).toEqual(Ok());
-                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, person);
                 expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
                     registry,
                     affectedKontext,
                     userLocks,
                     email,
                 );
+                expect(adapterMock.upsertPerson).toHaveBeenCalledBefore(adapterMock.upsertPersonenkontext);
             });
 
             it('should not push contexts already granted by a direct assignment', async () => {

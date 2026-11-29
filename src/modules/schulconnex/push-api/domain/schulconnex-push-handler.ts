@@ -306,7 +306,6 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
-        const hadAccessBefore: boolean = current.length > gained.length;
         const data: Result<PersonenInfoData, DomainError> = await this.loadPushData(affected.personId);
 
         if (!data.ok) {
@@ -317,15 +316,15 @@ export class SchulconnexPushHandler {
             registries,
             `${logPrefix}: person ${affected.personId}`,
             async (registry: SchulconnexPushRegistry<true>): Promise<Result<void, DomainError>> => {
-                if (!hadAccessBefore) {
-                    const result: Result<void, DomainError> = await this.adapter.upsertPerson(
-                        registry,
-                        data.value.person,
-                    );
-                    keepAlive?.();
-                    if (!result.ok) {
-                        return result;
-                    }
+                // Always upsert the person: whether it was provisioned before cannot be derived from the current
+                // state, since other unprocessed events may already have granted further kontexte
+                const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(
+                    registry,
+                    data.value.person,
+                );
+                keepAlive?.();
+                if (!personResult.ok) {
+                    return personResult;
                 }
 
                 for (const kontext of gained) {
