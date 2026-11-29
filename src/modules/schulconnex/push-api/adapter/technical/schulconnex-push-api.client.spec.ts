@@ -266,12 +266,13 @@ describe('SchulconnexPushApiClient', () => {
             }
         });
 
-        it('should not retry on client errors', async () => {
+        it('should neither retry nor accept a 404 on upserts', async () => {
             const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
 
-            const result: Result<void, unknown> = await sut.deletePerson(
+            const result: Result<void, unknown> = await sut.upsertPerson(
                 createRegistry(`${server.url}/unknown-prefix`),
                 'person-1',
+                new PersonInfoPersonDtoV2({ familienname: 'Test', vorname: 'Anna', familiennamen: 'Test' }),
             );
 
             expectPushError(result);
@@ -289,14 +290,33 @@ describe('SchulconnexPushApiClient', () => {
             expect(requestSpy).toHaveBeenCalledTimes(2);
         });
 
-        it.each([400, 404])('should not retry on status %s', async (status: number) => {
+        it('should neither retry nor accept other client errors on deletions', async () => {
             const requestSpy: MockInstance = vi
                 .spyOn(httpService, 'request')
-                .mockReturnValue(throwError(() => createAxiosError(status)));
+                .mockReturnValue(throwError(() => createAxiosError(400)));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(false);
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['person', 404],
+            ['person', 410],
+            ['personenkontext', 404],
+            ['personenkontext', 410],
+        ])('should treat deleting an unknown %s (status %s) as success', async (resource: string, status: number) => {
+            const requestSpy: MockInstance = vi
+                .spyOn(httpService, 'request')
+                .mockReturnValue(throwError(() => createAxiosError(status)));
+
+            const result: Result<void, unknown> =
+                resource === 'person'
+                    ? await sut.deletePerson(registry, 'person-1')
+                    : await sut.deletePersonenkontext(registry, 'person-1', 'kontext-1');
+
+            expect(result.ok).toBe(true);
             expect(requestSpy).toHaveBeenCalledTimes(1);
         });
 

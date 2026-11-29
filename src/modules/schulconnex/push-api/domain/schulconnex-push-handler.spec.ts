@@ -442,6 +442,26 @@ describe('SchulconnexPushHandler', () => {
                 expect(deliveryRepoMock.remove).not.toHaveBeenCalled();
             });
 
+            it('should delete the contexts again and then the person when retrying a failed person deletion', async () => {
+                adapterMock.deletePerson.mockResolvedValueOnce(Err(new DomainErrorMock('delete person failed')));
+                mockState([], [createDelivery(registry, kontext.personenkontext.id)]);
+                await sut.handlePersonenkontextUpdatedEvent(createPersonenkontextUpdatedEvent());
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(
+                    createPersonenkontextUpdatedEvent(),
+                );
+
+                expect(result).toEqual(Ok());
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledTimes(2);
+                expect(adapterMock.deletePerson).toHaveBeenCalledTimes(2);
+                expect(deliveryRepoMock.remove).toHaveBeenCalledExactlyOnceWith(registry.id, [
+                    kontext.personenkontext.id,
+                ]);
+                expect(adapterMock.deletePerson.mock.invocationCallOrder[1]).toBeLessThan(
+                    deliveryRepoMock.remove.mock.invocationCallOrder[0]!,
+                );
+            });
+
             it('should not push when the person does not exist', async () => {
                 personRepoMock.findById.mockResolvedValueOnce(null);
                 mockState([kontext], []);

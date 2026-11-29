@@ -34,7 +34,9 @@ type PushPersonenkontextPayload = {
 
 type HttpMethod = 'PUT' | 'DELETE';
 
+const HTTP_STATUS_NOT_FOUND: number = 404;
 const HTTP_STATUS_REQUEST_TIMEOUT: number = 408;
+const HTTP_STATUS_GONE: number = 410;
 const HTTP_STATUS_TOO_MANY_REQUESTS: number = 429;
 
 @Injectable()
@@ -202,6 +204,12 @@ export class SchulconnexPushApiClient {
 
             return Ok();
         } catch (err: unknown) {
+            if (method === 'DELETE' && this.isAlreadyDeleted(err)) {
+                this.logger.info(`Push request ${method} ${url}: resource unknown to the target, treated as deleted`);
+
+                return Ok();
+            }
+
             if (this.isRetryable(err) && attempt < this.maxAttempts) {
                 this.logger.logUnknownAsWarning(
                     `Push request ${method} ${url} failed (attempt ${attempt}/${this.maxAttempts}), retrying in ${this.retryDelayMs}ms`,
@@ -217,6 +225,13 @@ export class SchulconnexPushApiClient {
 
             return Err(new SchulconnexPushError(`Push request ${method} ${url} failed`, [err]));
         }
+    }
+
+    /** Deletions are idempotent: a resource the target does not know (anymore) is in the desired state */
+    private isAlreadyDeleted(err: unknown): boolean {
+        const status: number | undefined = isAxiosError(err) ? err.response?.status : undefined;
+
+        return status === HTTP_STATUS_NOT_FOUND || status === HTTP_STATUS_GONE;
     }
 
     /** Client errors (4xx) won't succeed by repeating the same request, except for timeouts and rate limiting. */

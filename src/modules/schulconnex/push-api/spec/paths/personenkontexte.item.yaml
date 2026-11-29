@@ -37,3 +37,5 @@ delete:
                 application/json:
                     schema:
                         $ref: ../components/schemas/error-response.yaml
+        '404':
+            description: Der Personenkontext ist im Zielsystem nicht (mehr) vorhanden und wird als gelöscht betrachtet.
