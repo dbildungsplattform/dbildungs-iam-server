@@ -1368,7 +1368,7 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.upsertPerson).toHaveBeenCalledBefore(adapterMock.upsertPersonenkontext);
             });
 
-            it('should not push contexts already granted by a direct assignment', async () => {
+            it('should push contexts that are also granted by a direct assignment', async () => {
                 const directKontext: KontextWithOrgaAndRolle = createAffectedKontext('direct-kontext', [
                     registry.serviceProviderId,
                 ]);
@@ -1381,23 +1381,22 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungCreatedEvent(createCreatedEvent());
 
                 expect(result).toEqual(Ok());
-                expect(personenkontextRepoMock.findRollenerweiterungGrants).not.toHaveBeenCalled();
-                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
-                expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, person);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    directKontext,
+                    userLocks,
+                    email,
+                );
             });
 
-            it('should not push contexts already granted by another rollenerweiterung', async () => {
+            it('should push contexts that are also granted by another rollenerweiterung', async () => {
+                // The other rollenerweiterung's event may not have been processed yet
                 mockAffected({ personId: person.id, personenkontextIds: [affectedKontext.personenkontext.id] });
                 personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
                     affectedKontext,
                 ]);
-                personenkontextRepoMock.findRollenerweiterungGrants.mockResolvedValueOnce([
-                    {
-                        organisationId: affectedKontext.personenkontext.organisationId,
-                        rolleId: rolle.id,
-                        rollenerweiterungOrganisationId: organisationId,
-                        serviceProviderId: registry.serviceProviderId,
-                    },
+                personenkontextRepoMock.findRollenerweiterungGrants.mockResolvedValue([
                     {
                         organisationId: affectedKontext.personenkontext.organisationId,
                         rolleId: rolle.id,
@@ -1410,37 +1409,13 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungCreatedEvent(createCreatedEvent());
 
                 expect(result).toEqual(Ok());
-                expect(personenkontextRepoMock.findRollenerweiterungGrants).toHaveBeenCalledExactlyOnceWith([
-                    { organisationId: affectedKontext.personenkontext.organisationId, rolleId: rolle.id },
-                ]);
-                expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
-            });
-
-            it('should ignore the created rollenerweiterung and grants for other service providers', async () => {
-                mockAffected({ personId: person.id, personenkontextIds: [affectedKontext.personenkontext.id] });
-                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, person);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
                     affectedKontext,
-                ]);
-                personenkontextRepoMock.findRollenerweiterungGrants.mockResolvedValueOnce([
-                    {
-                        organisationId: affectedKontext.personenkontext.organisationId,
-                        rolleId: rolle.id,
-                        rollenerweiterungOrganisationId: organisationId,
-                        serviceProviderId: registry.serviceProviderId,
-                    },
-                    {
-                        organisationId: affectedKontext.personenkontext.organisationId,
-                        rolleId: rolle.id,
-                        rollenerweiterungOrganisationId: 'land-1',
-                        serviceProviderId: 'other-provider',
-                    },
-                ]);
-
-                const result: Result<void, DomainError> =
-                    await sut.handleRollenerweiterungCreatedEvent(createCreatedEvent());
-
-                expect(result).toEqual(Ok());
-                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
+                    userLocks,
+                    email,
+                );
             });
 
             it('should not push when the affected contexts no longer grant access', async () => {

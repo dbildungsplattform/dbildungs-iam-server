@@ -291,15 +291,10 @@ export class SchulconnexPushHandler {
             );
 
         const affectedIds: Set<PersonenkontextID> = new Set(affected.personenkontextIds);
-        const affectedCurrent: KontextWithOrgaAndRolle[] = current.filter((kontext: KontextWithOrgaAndRolle) =>
+        // Push all affected kontexte, even if other grants exist: their events may not have been processed yet,
+        // so the current state does not tell what has already been delivered. Upserts are idempotent.
+        const gained: KontextWithOrgaAndRolle[] = current.filter((kontext: KontextWithOrgaAndRolle) =>
             affectedIds.has(kontext.personenkontext.id),
-        );
-        const grantedOtherwise: Set<PersonenkontextID> = await this.findKontexteGrantedWithoutRollenerweiterung(
-            event,
-            affectedCurrent,
-        );
-        const gained: KontextWithOrgaAndRolle[] = affectedCurrent.filter(
-            (kontext: KontextWithOrgaAndRolle) => !grantedOtherwise.has(kontext.personenkontext.id),
         );
 
         if (gained.length === 0) {
@@ -396,62 +391,6 @@ export class SchulconnexPushHandler {
                 return result;
             },
         );
-    }
-
-    /** Kontexte that grant the event's service provider by direct assignment or by another Rollenerweiterung */
-    private async findKontexteGrantedWithoutRollenerweiterung(
-        event: RollenerweiterungEvent,
-        kontexte: KontextWithOrgaAndRolle[],
-    ): Promise<Set<PersonenkontextID>> {
-        const granted: Set<PersonenkontextID> = new Set(
-            kontexte
-                .filter((kontext: KontextWithOrgaAndRolle) =>
-                    kontext.rolle.serviceProviderIds.includes(event.serviceProviderId),
-                )
-                .map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
-        );
-
-        const remaining: KontextWithOrgaAndRolle[] = kontexte.filter(
-            (kontext: KontextWithOrgaAndRolle) => !granted.has(kontext.personenkontext.id),
-        );
-
-        if (remaining.length === 0) {
-            return granted;
-        }
-
-        const grants: RollenerweiterungGrant[] = await this.personenkontextRepo.findRollenerweiterungGrants(
-            remaining.map((kontext: KontextWithOrgaAndRolle) => ({
-                organisationId: kontext.personenkontext.organisationId,
-                rolleId: kontext.personenkontext.rolleId,
-            })),
-        );
-        const otherGrantKeys: RollenerweiterungGrantKeys = new Set(
-            grants
-                .filter(
-                    (grant: RollenerweiterungGrant) =>
-                        grant.serviceProviderId === event.serviceProviderId &&
-                        grant.rollenerweiterungOrganisationId !== event.organisationId,
-                )
-                .map((grant: RollenerweiterungGrant) =>
-                    grantKey(grant.organisationId, grant.rolleId, grant.serviceProviderId),
-                ),
-        );
-
-        for (const kontext of remaining) {
-            if (
-                otherGrantKeys.has(
-                    grantKey(
-                        kontext.personenkontext.organisationId,
-                        kontext.personenkontext.rolleId,
-                        event.serviceProviderId,
-                    ),
-                )
-            ) {
-                granted.add(kontext.personenkontext.id);
-            }
-        }
-
-        return granted;
     }
 
     private async pushToRegistries(
