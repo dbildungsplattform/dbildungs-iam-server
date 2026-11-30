@@ -67,6 +67,18 @@ export type KeepAliveFn = () => void;
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
 /**
+ * Merges two keyset pages (sorted ascending, same cursor) into one page of at most `size` distinct person IDs.
+ * Using the last returned ID as the next cursor skips none of either source: an ID beyond its own page is greater
+ * than all `size` IDs of that page, so it cannot be smaller than the last returned ID.
+ * Postgres orders uuids bytewise, which equals comparing their lowercase string representation.
+ */
+function mergePersonIdPages(first: PersonID[], second: PersonID[], size: number): PersonID[] {
+    return [...new Set([...first, ...second])]
+        .sort((a: PersonID, b: PersonID) => (a < b ? -1 : 1))
+        .slice(0, size);
+}
+
+/**
  * Pushes persons and their Personenkontexte to the registries of the service providers they have access to.
  *
  * Every event reconciles the affected persons: the Personenkontexte that currently grant access to a registry's
@@ -186,8 +198,10 @@ export class SchulconnexPushHandler {
     }
 
     /**
-     * Persons with deliveries for the rolle at the organisation (or below it) may lose access. The deliveries are used
-     * instead of the current Personenkontexte, as these may already have been deleted as well.
+     * Persons holding the rolle at the organisation (or below it) or with deliveries for it may lose access:
+     * - the deliveries cover Personenkontexte that have already been deleted as well
+     * - the current Personenkontexte cover reconciliations that are still running and have not recorded their
+     *   deliveries yet; reconciling the person again waits for them
      */
     @KafkaEventHandler(KafkaRollenerweiterungDeletedEvent)
     @EventHandler(RollenerweiterungDeletedEvent)
@@ -198,14 +212,29 @@ export class SchulconnexPushHandler {
     ): Promise<Result<void, DomainError>> {
         return this.handleRollenerweiterungEvent(
             event,
-            (registries: SchulconnexPushRegistry<true>[], afterPersonId?: PersonID): Promise<PersonID[]> =>
-                this.deliveryRepo.findPersonIdsWithRolleInOrganisationTree(
-                    registries.map((registry: SchulconnexPushRegistry<true>) => registry.id),
-                    event.organisationId,
-                    event.rolleId,
+            async (registries: SchulconnexPushRegistry<true>[], afterPersonId?: PersonID): Promise<PersonID[]> => {
+                const [holders, delivered]: [PersonWithPersonenkontextIds[], PersonID[]] = await Promise.all([
+                    this.personenkontextRepo.findNonKlassenKontexteWithRolleInOrganisationTree(
+                        event.organisationId,
+                        event.rolleId,
+                        this.maxBatchSize,
+                        afterPersonId,
+                    ),
+                    this.deliveryRepo.findPersonIdsWithRolleInOrganisationTree(
+                        registries.map((registry: SchulconnexPushRegistry<true>) => registry.id),
+                        event.organisationId,
+                        event.rolleId,
+                        this.maxBatchSize,
+                        afterPersonId,
+                    ),
+                ]);
+
+                return mergePersonIdPages(
+                    holders.map((holder: PersonWithPersonenkontextIds) => holder.personId),
+                    delivered,
                     this.maxBatchSize,
-                    afterPersonId,
-                ),
+                );
+            },
             keepAlive,
         );
     }
@@ -387,13 +416,8 @@ export class SchulconnexPushHandler {
         loadPushData: () => Promise<Result<PushData, DomainError>>,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        const data: Result<PushData, DomainError> = await loadPushData();
-
-        if (!data.ok) {
-            return data;
-        }
-
-        // Recorded before pushing, so the Personenkontexte are deleted later even if the push fails after reaching the target
+        // Recorded before loading the push data and pushing: a concurrent Rollenerweiterung deletion then finds the person,
+        // and Personenkontexte are deleted later even if the push fails after reaching the target
         await this.deliveryRepo.addPending(
             kontexte.map((kontext: KontextWithOrgaAndRolle) => ({
                 registryId: registry.id,
@@ -403,6 +427,12 @@ export class SchulconnexPushHandler {
                 rolleId: kontext.personenkontext.rolleId,
             })),
         );
+
+        const data: Result<PushData, DomainError> = await loadPushData();
+
+        if (!data.ok) {
+            return data;
+        }
 
         if (upsertPerson) {
             const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, data.value.person);

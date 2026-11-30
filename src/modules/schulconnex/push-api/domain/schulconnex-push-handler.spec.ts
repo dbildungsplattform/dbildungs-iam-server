@@ -214,6 +214,10 @@ describe('SchulconnexPushHandler', () => {
                     registry.id,
                     kontext.personenkontext.id,
                 );
+                expect(deliveryRepoMock.addPending).toHaveBeenCalledBefore(personRepoMock.findById);
+                expect(deliveryRepoMock.addPending).toHaveBeenCalledBefore(
+                    emailResolverServiceMock.findEmailsBySpshPersons,
+                );
                 expect(deliveryRepoMock.addPending).toHaveBeenCalledBefore(adapterMock.upsertPerson);
                 expect(adapterMock.upsertPerson).toHaveBeenCalledBefore(adapterMock.upsertPersonenkontext);
                 expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledBefore(deliveryRepoMock.confirm);
@@ -470,7 +474,8 @@ describe('SchulconnexPushHandler', () => {
                 const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
 
                 expectFailure(result, event, [new SchulconnexPushError(`Person ${personId} not found`)]);
-                expect(deliveryRepoMock.addPending).not.toHaveBeenCalled();
+                expect(deliveryRepoMock.addPending).toHaveBeenCalledOnce();
+                expect(deliveryRepoMock.confirm).not.toHaveBeenCalled();
                 expectNoPush();
             });
 
@@ -725,6 +730,13 @@ describe('SchulconnexPushHandler', () => {
                 return new RollenerweiterungDeletedEvent(organisationId, rolleId, registry.serviceProviderId);
             }
 
+            function sortableIds(prefix: string, count: number): PersonID[] {
+                return Array.from(
+                    { length: count },
+                    (_: unknown, i: number) => `${prefix}-${String(i).padStart(4, '0')}`,
+                );
+            }
+
             it('should delete deliveries of persons whose context and rollenerweiterung are both gone', async () => {
                 deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree.mockResolvedValueOnce([personId]);
                 mockState([], [createDelivery(registry, kontext.personenkontext.id)]);
@@ -733,6 +745,9 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungDeletedEvent(createDeletedEvent());
 
                 expect(result).toEqual(Ok());
+                expect(
+                    personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
+                ).toHaveBeenCalledExactlyOnceWith(organisationId, rolleId, maxBatchSize, undefined);
                 expect(deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree).toHaveBeenCalledExactlyOnceWith(
                     [registry.id],
                     organisationId,
@@ -759,27 +774,101 @@ describe('SchulconnexPushHandler', () => {
                 expectNoPush();
             });
 
-            it('should page through the delivered persons until a batch is not full', async () => {
-                const firstBatch: PersonID[] = Array.from(
-                    { length: maxBatchSize },
-                    (_: unknown, i: number) => `person-${i}`,
+            it('should reconcile persons holding the rolle and persons with deliveries once each', async () => {
+                const thirdPersonId: PersonID = 'person-3';
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    affected(personId, thirdPersonId),
                 );
-                deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree
-                    .mockResolvedValueOnce(firstBatch)
-                    .mockResolvedValueOnce([]);
+                deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree.mockResolvedValueOnce([
+                    otherPersonId,
+                    thirdPersonId,
+                ]);
 
                 const result: Result<void, DomainError> =
                     await sut.handleRollenerweiterungDeletedEvent(createDeletedEvent());
 
                 expect(result).toEqual(Ok());
+                expect(
+                    deliveryRepoMock.findByRegistryAndPerson.mock.calls.map(([, id]: [string, PersonID]) => id),
+                ).toEqual([personId, otherPersonId, thirdPersonId]);
+            });
+
+            it('should page through both sources without skipping or repeating persons', async () => {
+                // Both sources return full pages; the merged page ends within the delivery page
+                const holders: PersonID[] = sortableIds('a', maxBatchSize);
+                const delivered: PersonID[] = [holders[0]!, ...sortableIds('0', maxBatchSize - 1)];
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree
+                    .mockResolvedValueOnce(
+                        holders.map((id: PersonID) => ({ personId: id, personenkontextIds: [`kontext-of-${id}`] })),
+                    )
+                    .mockResolvedValueOnce([]);
+                deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree
+                    .mockResolvedValueOnce(delivered)
+                    .mockResolvedValueOnce([]);
+
+                const result: Result<void, DomainError> =
+                    await sut.handleRollenerweiterungDeletedEvent(createDeletedEvent());
+
+                const reconciled: PersonID[] = deliveryRepoMock.findByRegistryAndPerson.mock.calls.map(
+                    ([, id]: [string, PersonID]) => id,
+                );
+                const expectedFirstPage: PersonID[] = [...sortableIds('0', maxBatchSize - 1), holders[0]!];
+                expect(result).toEqual(Ok());
+                expect(reconciled).toEqual(expectedFirstPage);
+                expect(
+                    personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
+                ).toHaveBeenNthCalledWith(2, organisationId, rolleId, maxBatchSize, holders[0]);
                 expect(deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree).toHaveBeenNthCalledWith(
                     2,
                     [registry.id],
                     organisationId,
                     rolleId,
                     maxBatchSize,
-                    firstBatch.at(-1),
+                    holders[0],
                 );
+            });
+
+            it('should delete a context pushed by a reconciliation that was running when the rollenerweiterung was deleted', async () => {
+                // First reconciliation: context granted, no deliveries yet. Second one: context revoked, delivery recorded.
+                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle
+                    .mockResolvedValueOnce([kontext])
+                    .mockResolvedValueOnce([]);
+                deliveryRepoMock.findByRegistryAndPerson
+                    .mockResolvedValueOnce([])
+                    .mockResolvedValueOnce([createDelivery(registry, kontext.personenkontext.id)]);
+                let resolveEmail: (() => void) | undefined;
+                emailResolverServiceMock.findEmailsBySpshPersons.mockReturnValueOnce(
+                    new Promise((resolve: (value: Result<Map<PersonID, PersonEmailResponse>, DomainError>) => void) => {
+                        resolveEmail = (): void => resolve(Ok(new Map([[personId, email]])));
+                    }),
+                );
+                // The delivery lookup misses the person, only the current Personenkontext finds it
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    affected(personId),
+                );
+
+                const running: Promise<Result<void, DomainError>> = sut.handlePersonenkontextUpdatedEvent(
+                    createPersonenkontextUpdatedEvent(),
+                );
+                await vi.waitFor(() => expect(emailResolverServiceMock.findEmailsBySpshPersons).toHaveBeenCalledOnce());
+                const deletion: Promise<Result<void, DomainError>> =
+                    sut.handleRollenerweiterungDeletedEvent(createDeletedEvent());
+                await vi.waitFor(() =>
+                    expect(
+                        personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
+                    ).toHaveBeenCalled(),
+                );
+                resolveEmail?.();
+
+                await expect(Promise.all([running, deletion])).resolves.toEqual([Ok(), Ok()]);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    personId,
+                    kontext.personenkontext.id,
+                );
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledBefore(adapterMock.deletePersonenkontext);
+                expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, personId);
             });
         });
     });
