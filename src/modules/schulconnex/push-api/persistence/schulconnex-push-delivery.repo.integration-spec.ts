@@ -89,7 +89,7 @@ describe('SchulconnexPushDeliveryRepo', () => {
         it('should keep the state of existing deliveries', async () => {
             const delivery: Omit<SchulconnexPushDelivery, 'confirmed'> = createDelivery();
             await sut.addPending([delivery]);
-            await sut.confirm(registryId, delivery.personenkontextId);
+            await sut.confirm(delivery);
 
             await sut.addPending([delivery]);
 
@@ -127,13 +127,25 @@ describe('SchulconnexPushDeliveryRepo', () => {
             };
             await sut.addPending([delivery, otherDelivery]);
 
-            await sut.confirm(registryId, delivery.personenkontextId);
+            await sut.confirm(delivery);
 
             await expect(sut.findByRegistryAndPerson(registryId, delivery.personId)).resolves.toEqual([
                 { ...delivery, confirmed: true },
             ]);
             await expect(sut.findByRegistryAndPerson(otherRegistryId, delivery.personId)).resolves.toEqual([
                 { ...otherDelivery, confirmed: false },
+            ]);
+        });
+
+        it('should re-create a delivery that was removed in the meantime as confirmed', async () => {
+            const delivery: Omit<SchulconnexPushDelivery, 'confirmed'> = createDelivery();
+            await sut.addPending([delivery]);
+            await sut.remove(registryId, [delivery.personenkontextId]);
+
+            await sut.confirm(delivery);
+
+            await expect(sut.findByRegistryAndPerson(registryId, delivery.personId)).resolves.toEqual([
+                { ...delivery, confirmed: true },
             ]);
         });
     });

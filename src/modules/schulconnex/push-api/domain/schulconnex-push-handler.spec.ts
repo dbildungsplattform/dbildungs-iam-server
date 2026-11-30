@@ -1,4 +1,4 @@
-import { type EntityManager, RequestContext } from '@mikro-orm/core';
+import { EntityManager, RequestContext } from '@mikro-orm/core';
 import { ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
@@ -7,11 +7,15 @@ import { createMock, type DeepMocked } from '../../../../../test/utils/createMoc
 import { DoFactory } from '../../../../../test/utils/do-factory.js';
 import { DomainErrorMock } from '../../../../../test/utils/error.mock.js';
 import { ConfigTestModule, DatabaseTestModule, LoggingTestModule } from '../../../../../test/utils/index.js';
+import { KafkaEventService } from '../../../../core/eventbus/services/kafka-event.service.js';
+import { KafkaPublishFailedError } from '../../../../core/eventbus/error/publish-failed.error.js';
+import { ClassLogger } from '../../../../core/logging/class-logger.js';
 import { type ServerConfig } from '../../../../shared/config/index.js';
 import { type SchulconnexConfig } from '../../../../shared/config/schulconnex.config.js';
 import { type DomainError, SchulconnexPushError } from '../../../../shared/error/index.js';
 import { EmailMicroserviceAddressChangedEvent } from '../../../../shared/events/email-microservice/email-microservice-address-changed.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../../shared/events/kafka-rollenerweiterung-created.event.js';
+import { KafkaSchulconnexPushPersonReconciliationRequestedEvent } from '../../../../shared/events/kafka-schulconnex-push-person-reconciliation-requested.event.js';
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../../shared/events/rollenerweiterung-created.event.js';
@@ -101,6 +105,7 @@ describe('SchulconnexPushHandler', () => {
     let userLockRepoMock: DeepMocked<UserLockRepository>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
     let adapterMock: DeepMocked<SchulconnexPushAdapter>;
+    let kafkaEventServiceMock: DeepMocked<KafkaEventService>;
     let maxBatchSize: number;
 
     let registry: SchulconnexPushRegistry<true>;
@@ -122,6 +127,7 @@ describe('SchulconnexPushHandler', () => {
                 { provide: UserLockRepository, useValue: createMock(UserLockRepository) },
                 { provide: EmailResolverService, useValue: createMock(EmailResolverService) },
                 { provide: SchulconnexPushAdapter, useValue: createMock(SchulconnexPushAdapter) },
+                { provide: KafkaEventService, useValue: createMock(KafkaEventService) },
             ],
         }).compile();
 
@@ -133,6 +139,7 @@ describe('SchulconnexPushHandler', () => {
         userLockRepoMock = module.get(UserLockRepository);
         emailResolverServiceMock = module.get(EmailResolverService);
         adapterMock = module.get(SchulconnexPushAdapter);
+        kafkaEventServiceMock = module.get(KafkaEventService);
         maxBatchSize = module
             .get<ConfigService<ServerConfig>>(ConfigService)
             .getOrThrow<SchulconnexConfig>('SCHULCONNEX').PUSH_MAX_BATCH_SIZE;
@@ -210,10 +217,7 @@ describe('SchulconnexPushHandler', () => {
                     userLocks,
                     email,
                 );
-                expect(deliveryRepoMock.confirm).toHaveBeenCalledExactlyOnceWith(
-                    registry.id,
-                    kontext.personenkontext.id,
-                );
+                expect(deliveryRepoMock.confirm).toHaveBeenCalledExactlyOnceWith(pendingDelivery(registry, kontext));
                 expect(deliveryRepoMock.addPending).toHaveBeenCalledBefore(personRepoMock.findById);
                 expect(deliveryRepoMock.addPending).toHaveBeenCalledBefore(
                     emailResolverServiceMock.findEmailsBySpshPersons,
@@ -869,6 +873,164 @@ describe('SchulconnexPushHandler', () => {
                 );
                 expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledBefore(adapterMock.deletePersonenkontext);
                 expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, personId);
+            });
+        });
+    });
+
+    describe('with Kafka enabled', () => {
+        let kafkaSut: SchulconnexPushHandler;
+
+        beforeEach(() => {
+            const config: ConfigService<ServerConfig> = module.get(ConfigService);
+            kafkaSut = new SchulconnexPushHandler(
+                module.get(ClassLogger),
+                registryRepoMock,
+                deliveryRepoMock,
+                personRepoMock,
+                personenkontextRepoMock,
+                userLockRepoMock,
+                emailResolverServiceMock,
+                adapterMock,
+                kafkaEventServiceMock,
+                module.get(EntityManager),
+                {
+                    getOrThrow: (key: string): unknown =>
+                        key === 'KAFKA' ? { ENABLED: true } : config.getOrThrow(key as keyof ServerConfig),
+                } as unknown as ConfigService<ServerConfig>,
+            );
+            kafkaEventServiceMock.publishMultiple.mockResolvedValue(Ok());
+        });
+
+        function reconciliationRequest(id: PersonID): KafkaSchulconnexPushPersonReconciliationRequestedEvent {
+            return new KafkaSchulconnexPushPersonReconciliationRequestedEvent(id, registry.serviceProviderId);
+        }
+
+        function publishedRequests(): { personId: PersonID; serviceProviderId: string; kafkaKey: string }[][] {
+            return kafkaEventServiceMock.publishMultiple.mock.calls.map(([events]: [unknown[]]) =>
+                (events as KafkaSchulconnexPushPersonReconciliationRequestedEvent[]).map(
+                    (request: KafkaSchulconnexPushPersonReconciliationRequestedEvent) => {
+                        expect(request).toBeInstanceOf(KafkaSchulconnexPushPersonReconciliationRequestedEvent);
+                        return {
+                            personId: request.personId,
+                            serviceProviderId: request.serviceProviderId,
+                            kafkaKey: request.kafkaKey,
+                        };
+                    },
+                ),
+            );
+        }
+
+        it('should request a reconciliation per affected person instead of reconciling directly', async () => {
+            personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce(
+                [personId, 'person-2'].map((id: PersonID) => ({ personId: id, personenkontextIds: [] })),
+            );
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await kafkaSut.handleRollenerweiterungCreatedEvent(
+                new RollenerweiterungCreatedEvent(organisationId, rolleId, registry.serviceProviderId),
+                keepAlive,
+            );
+
+            expect(result).toEqual(Ok());
+            expect(publishedRequests()).toEqual([
+                [
+                    { personId, serviceProviderId: registry.serviceProviderId, kafkaKey: personId },
+                    { personId: 'person-2', serviceProviderId: registry.serviceProviderId, kafkaKey: 'person-2' },
+                ],
+            ]);
+            expect(keepAlive).toHaveBeenCalledOnce();
+            expect(deliveryRepoMock.findByRegistryAndPerson).not.toHaveBeenCalled();
+            expectNoPush();
+        });
+
+        it('should publish once per page and nothing for an empty page', async () => {
+            const firstPage: PersonID[] = Array.from({ length: maxBatchSize }, (_: unknown, i: number) => `p-${i}`);
+            deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree
+                .mockResolvedValueOnce(firstPage)
+                .mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await kafkaSut.handleRollenerweiterungDeletedEvent(
+                new RollenerweiterungDeletedEvent(organisationId, rolleId, registry.serviceProviderId),
+            );
+
+            expect(result).toEqual(Ok());
+            expect(kafkaEventServiceMock.publishMultiple).toHaveBeenCalledOnce();
+            expect(publishedRequests()[0]).toHaveLength(maxBatchSize);
+        });
+
+        it('should fail the event when publishing fails, so it is retried', async () => {
+            const error: KafkaPublishFailedError = new KafkaPublishFailedError('broker down');
+            kafkaEventServiceMock.publishMultiple.mockResolvedValueOnce(Err(error));
+            personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce([
+                { personId, personenkontextIds: [] },
+            ]);
+            const event: RollenerweiterungCreatedEvent = new RollenerweiterungCreatedEvent(
+                organisationId,
+                rolleId,
+                registry.serviceProviderId,
+            );
+
+            const result: Result<void, DomainError> = await kafkaSut.handleRollenerweiterungCreatedEvent(event);
+
+            expect(result).toEqual(
+                Err(
+                    new SchulconnexPushError(
+                        `[EventID: ${event.eventID}] Schulconnex push for RollenerweiterungCreatedEvent ` +
+                            `(orga ${organisationId}, rolle ${rolleId}, sp ${registry.serviceProviderId}) failed`,
+                        [error],
+                    ),
+                ),
+            );
+        });
+
+        describe('handlePersonReconciliationRequested', () => {
+            it('should reconcile the person with the registries of the service provider only', async () => {
+                registryRepoMock.findAll.mockResolvedValueOnce([registry, createRegistry('registry-2', 'other')]);
+                mockState([kontext], []);
+
+                const result: Result<void, DomainError> = await kafkaSut.handlePersonReconciliationRequested(
+                    reconciliationRequest(personId),
+                );
+
+                expect(result).toEqual(Ok());
+                expect(deliveryRepoMock.findByRegistryAndPerson).toHaveBeenCalledExactlyOnceWith(registry.id, personId);
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, person);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    kontext,
+                    userLocks,
+                    email,
+                );
+            });
+
+            it('should return the failure, so the request is retried', async () => {
+                const error: DomainError = new DomainErrorMock('push failed');
+                adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+                mockState([kontext], []);
+                const event: KafkaSchulconnexPushPersonReconciliationRequestedEvent = reconciliationRequest(personId);
+
+                const result: Result<void, DomainError> = await kafkaSut.handlePersonReconciliationRequested(event);
+
+                expect(result).toEqual(
+                    Err(
+                        new SchulconnexPushError(
+                            `[EventID: ${event.eventID}] Schulconnex push for person ${personId} ` +
+                                `(sp ${registry.serviceProviderId}) failed`,
+                            [error],
+                        ),
+                    ),
+                );
+            });
+
+            it('should do nothing without a registry for the service provider', async () => {
+                registryRepoMock.findAll.mockResolvedValueOnce([createRegistry('registry-2', 'other')]);
+
+                const result: Result<void, DomainError> = await kafkaSut.handlePersonReconciliationRequested(
+                    reconciliationRequest(personId),
+                );
+
+                expect(result).toEqual(Ok());
+                expect(personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle).not.toHaveBeenCalled();
             });
         });
     });

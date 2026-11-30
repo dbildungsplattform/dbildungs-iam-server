@@ -19,6 +19,8 @@ import { KafkaConfig } from '../../../shared/config/kafka.config.js';
 import { KAFKA_INSTANCE } from '../kafka-client-provider.js';
 import { EventHandlerFailedError } from '../error/handler-failed.error.js';
 import { EventHandlerTimeoutError } from '../error/handler-timeout.error.js';
+import { Err, Ok } from '../../../shared/util/result.js';
+import { KafkaPublishFailedError } from '../error/publish-failed.error.js';
 
 type Kafka = KafkaJS.Kafka;
 type Consumer = KafkaJS.Consumer;
@@ -224,13 +226,19 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
         await this.sendEvent(event, eventKey, topicWithPrefix);
     }
 
-    public async publishMultiple(events: KafkaEvent[]): Promise<void> {
+    /**
+     * Sends the mapped events in one batch. Returns an error if an event has no mapping or the batch could not be sent,
+     * so callers that must not lose events can react; fire-and-forget callers may ignore the result.
+     */
+    public async publishMultiple(events: KafkaEvent[]): Promise<Result<void, KafkaPublishFailedError>> {
         const messagesByTopic: Map<string, KafkaJS.Message[]> = new Map();
+        const unmapped: string[] = [];
 
         for (const event of events) {
             const eventKey: KafkaEventKey | undefined = this.findEventKey(event);
             if (!eventKey) {
                 this.logger.error(`(Batch publishing) No mapping found for event: ${event.constructor.name}`);
+                unmapped.push(event.constructor.name);
                 continue;
             }
 
@@ -240,8 +248,13 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
             messagesByTopic.set(topicWithPrefix, messages);
         }
 
+        const unmappedError: Result<void, KafkaPublishFailedError> =
+            unmapped.length > 0
+                ? Err(new KafkaPublishFailedError(`No Kafka mapping found for events: ${unmapped.join(', ')}`))
+                : Ok();
+
         if (messagesByTopic.size === 0) {
-            return;
+            return unmappedError;
         }
 
         const topicMessages: KafkaJS.TopicMessages[] = [...messagesByTopic].map(
@@ -252,7 +265,11 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
             await this.producer?.sendBatch({ topicMessages });
         } catch (err) {
             this.logger.logUnknownAsError(`Error publishing event batch to Kafka`, err);
+
+            return Err(new KafkaPublishFailedError('Error publishing event batch to Kafka', [err]));
         }
+
+        return unmappedError;
     }
 
     private findEventKey(event: KafkaEvent): KafkaEventKey | undefined {

@@ -6,8 +6,10 @@ import { Mutex } from 'async-mutex';
 
 import { EventHandler } from '../../../../core/eventbus/decorators/event-handler.decorator.js';
 import { KafkaEventHandler } from '../../../../core/eventbus/decorators/kafka-event-handler.decorator.js';
+import { KafkaEventService } from '../../../../core/eventbus/services/kafka-event.service.js';
 import { ClassLogger } from '../../../../core/logging/class-logger.js';
 import { ServerConfig } from '../../../../shared/config/index.js';
+import { KafkaConfig } from '../../../../shared/config/kafka.config.js';
 import { SchulconnexConfig } from '../../../../shared/config/schulconnex.config.js';
 import { DomainError } from '../../../../shared/error/domain.error.js';
 import { SchulconnexPushError } from '../../../../shared/error/schulconnex-push.error.js';
@@ -17,11 +19,13 @@ import { KafkaLocksForPersonChangedEvent } from '../../../../shared/events/kafka
 import { KafkaPersonenkontextUpdatedEvent } from '../../../../shared/events/kafka-personenkontext-updated.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
+import { KafkaSchulconnexPushPersonReconciliationRequestedEvent } from '../../../../shared/events/kafka-schulconnex-push-person-reconciliation-requested.event.js';
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../../shared/events/rollenerweiterung-created.event.js';
 import { RollenerweiterungDeletedEvent } from '../../../../shared/events/rollenerweiterung-deleted.event.js';
-import { PersonenkontextID, PersonID } from '../../../../shared/types/aggregate-ids.types.js';
+import { SchulconnexPushPersonReconciliationRequestedEvent } from '../../../../shared/events/schulconnex-push-person-reconciliation-requested.event.js';
+import { PersonenkontextID, PersonID, ServiceProviderID } from '../../../../shared/types/aggregate-ids.types.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
 import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
@@ -66,6 +70,19 @@ export type KeepAliveFn = () => void;
 
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
+function toDelivery(
+    registry: SchulconnexPushRegistry<true>,
+    kontext: KontextWithOrgaAndRolle,
+): Omit<SchulconnexPushDelivery, 'confirmed'> {
+    return {
+        registryId: registry.id,
+        personId: kontext.personenkontext.personId,
+        personenkontextId: kontext.personenkontext.id,
+        organisationId: kontext.personenkontext.organisationId,
+        rolleId: kontext.personenkontext.rolleId,
+    };
+}
+
 /**
  * Merges two keyset pages (sorted ascending, same cursor) into one page of at most `size` distinct person IDs.
  * Using the last returned ID as the next cursor skips none of either source: an ID beyond its own page is greater
@@ -73,9 +90,7 @@ type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungD
  * Postgres orders uuids bytewise, which equals comparing their lowercase string representation.
  */
 function mergePersonIdPages(first: PersonID[], second: PersonID[], size: number): PersonID[] {
-    return [...new Set([...first, ...second])]
-        .sort((a: PersonID, b: PersonID) => (a < b ? -1 : 1))
-        .slice(0, size);
+    return [...new Set([...first, ...second])].sort((a: PersonID, b: PersonID) => (a < b ? -1 : 1)).slice(0, size);
 }
 
 /**
@@ -92,6 +107,8 @@ export class SchulconnexPushHandler {
 
     private readonly maxBatchSize: number;
 
+    private readonly kafkaEnabled: boolean;
+
     public constructor(
         private readonly logger: ClassLogger,
         private readonly registryRepo: SchulconnexPushRegistryRepo,
@@ -101,10 +118,37 @@ export class SchulconnexPushHandler {
         private readonly userLockRepo: UserLockRepository,
         private readonly emailResolverService: EmailResolverService,
         private readonly adapter: SchulconnexPushAdapter,
+        private readonly kafkaEventService: KafkaEventService,
         private readonly em: EntityManager,
         configService: ConfigService<ServerConfig>,
     ) {
         this.maxBatchSize = configService.getOrThrow<SchulconnexConfig>('SCHULCONNEX').PUSH_MAX_BATCH_SIZE;
+        this.kafkaEnabled = configService.getOrThrow<KafkaConfig>('KAFKA').ENABLED;
+    }
+
+    /**
+     * Requested per person by Rollenerweiterung events. Consumed from the same Kafka partition as all other events of
+     * the person, so reconciliations of a person never overlap across pods.
+     */
+    @KafkaEventHandler(KafkaSchulconnexPushPersonReconciliationRequestedEvent)
+    @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
+    public async handlePersonReconciliationRequested(
+        event: SchulconnexPushPersonReconciliationRequestedEvent,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const logPrefix: string =
+            `[EventID: ${event.eventID}] Schulconnex push for person ${event.personId} ` +
+            `(sp ${event.serviceProviderId})`;
+
+        this.logger.info(`${logPrefix}: Received SchulconnexPushPersonReconciliationRequestedEvent`);
+
+        const registries: SchulconnexPushRegistry<true>[] = await this.findRegistries(event.serviceProviderId);
+
+        if (registries.length === 0) {
+            return Ok();
+        }
+
+        return this.reconcilePerson(event.personId, registries, logPrefix, 'sync', { type: 'resolver' }, keepAlive);
     }
 
     @EventHandler(PersonenkontextUpdatedEvent)
@@ -253,9 +297,7 @@ export class SchulconnexPushHandler {
 
         this.logger.info(`${logPrefix}: Received event`);
 
-        const registries: SchulconnexPushRegistry<true>[] = (await this.registryRepo.findAll()).filter(
-            (registry: SchulconnexPushRegistry<true>) => registry.serviceProviderId === event.serviceProviderId,
-        );
+        const registries: SchulconnexPushRegistry<true>[] = await this.findRegistries(event.serviceProviderId);
 
         if (registries.length === 0) {
             return Ok();
@@ -269,17 +311,21 @@ export class SchulconnexPushHandler {
             // eslint-disable-next-line no-await-in-loop
             batch = await findAffectedPersonIds(registries, afterPersonId);
 
-            for (const personId of batch) {
-                // Isolated ORM context per person, so the identity map does not grow across the whole fan-out
+            if (this.kafkaEnabled) {
                 // eslint-disable-next-line no-await-in-loop
-                const error: unknown = await RequestContext.create(
-                    this.em,
-                    (): Promise<unknown> => this.reconcileAffectedPerson(personId, registries, logPrefix, keepAlive),
+                const published: Result<void, DomainError> = await this.requestReconciliations(
+                    batch,
+                    event.serviceProviderId,
                 );
+                keepAlive?.();
 
-                if (error !== undefined) {
-                    failures.push(error);
+                // Failing the event retries it through the DLQ; requests already published are idempotent
+                if (!published.ok) {
+                    return Err(new SchulconnexPushError(`${logPrefix} failed`, [published.error]));
                 }
+            } else {
+                // eslint-disable-next-line no-await-in-loop
+                failures.push(...(await this.reconcileAffectedPersons(batch, registries, logPrefix, keepAlive)));
             }
 
             afterPersonId = batch.at(-1);
@@ -288,6 +334,56 @@ export class SchulconnexPushHandler {
         this.logger.info(`${logPrefix}: Processed event`);
 
         return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
+    }
+
+    private async findRegistries(serviceProviderId: ServiceProviderID): Promise<SchulconnexPushRegistry<true>[]> {
+        return (await this.registryRepo.findAll()).filter(
+            (registry: SchulconnexPushRegistry<true>) => registry.serviceProviderId === serviceProviderId,
+        );
+    }
+
+    /** Hands the persons over to the person-keyed topic, so their reconciliation is serialized with their other events */
+    private requestReconciliations(
+        personIds: PersonID[],
+        serviceProviderId: ServiceProviderID,
+    ): Promise<Result<void, DomainError>> {
+        if (personIds.length === 0) {
+            return Promise.resolve(Ok());
+        }
+
+        return this.kafkaEventService.publishMultiple(
+            personIds.map(
+                (personId: PersonID) =>
+                    new KafkaSchulconnexPushPersonReconciliationRequestedEvent(personId, serviceProviderId),
+            ),
+        );
+    }
+
+    /**
+     * Without Kafka, events are handled in-process and in parallel, so the persons are reconciled directly and
+     * sequentially. Each person gets an isolated ORM context, so the identity map does not grow across the fan-out.
+     */
+    private async reconcileAffectedPersons(
+        personIds: PersonID[],
+        registries: SchulconnexPushRegistry<true>[],
+        logPrefix: string,
+        keepAlive?: KeepAliveFn,
+    ): Promise<unknown[]> {
+        const failures: unknown[] = [];
+
+        for (const personId of personIds) {
+            // eslint-disable-next-line no-await-in-loop
+            const error: unknown = await RequestContext.create(
+                this.em,
+                (): Promise<unknown> => this.reconcileAffectedPerson(personId, registries, logPrefix, keepAlive),
+            );
+
+            if (error !== undefined) {
+                failures.push(error);
+            }
+        }
+
+        return failures;
     }
 
     /** Returns the error if reconciling failed for the person, so the remaining persons can still be processed */
@@ -419,13 +515,7 @@ export class SchulconnexPushHandler {
         // Recorded before loading the push data and pushing: a concurrent Rollenerweiterung deletion then finds the person,
         // and Personenkontexte are deleted later even if the push fails after reaching the target
         await this.deliveryRepo.addPending(
-            kontexte.map((kontext: KontextWithOrgaAndRolle) => ({
-                registryId: registry.id,
-                personId: kontext.personenkontext.personId,
-                personenkontextId: kontext.personenkontext.id,
-                organisationId: kontext.personenkontext.organisationId,
-                rolleId: kontext.personenkontext.rolleId,
-            })),
+            kontexte.map((kontext: KontextWithOrgaAndRolle) => toDelivery(registry, kontext)),
         );
 
         const data: Result<PushData, DomainError> = await loadPushData();
@@ -456,7 +546,7 @@ export class SchulconnexPushHandler {
             }
 
             // eslint-disable-next-line no-await-in-loop
-            await this.deliveryRepo.confirm(registry.id, kontext.personenkontext.id);
+            await this.deliveryRepo.confirm(toDelivery(registry, kontext));
         }
 
         return Ok();

@@ -58,12 +58,29 @@ export class SchulconnexPushDeliveryRepo {
             .execute();
     }
 
-    public async confirm(registryId: string, personenkontextId: PersonenkontextID): Promise<void> {
-        await this.em.nativeUpdate(
-            SchulconnexPushDeliveryEntity,
-            { registry: registryId, personenkontextId },
-            { confirmed: true, updatedAt: new Date() },
-        );
+    /**
+     * Marks the delivery as confirmed. Re-creates it if it was removed in the meantime (e.g. by an overlapping
+     * deletion), as the Personenkontext exists in the target system now and must stay tracked to be deleted later.
+     */
+    public async confirm(delivery: Omit<SchulconnexPushDelivery, 'confirmed'>): Promise<void> {
+        const now: Date = new Date();
+
+        await this.em
+            .createQueryBuilder(SchulconnexPushDeliveryEntity)
+            .insert({
+                id: randomUUID(),
+                createdAt: now,
+                updatedAt: now,
+                registry: this.em.getReference(SchulconnexPushRegistryEntity, delivery.registryId),
+                personId: delivery.personId,
+                personenkontextId: delivery.personenkontextId,
+                organisationId: delivery.organisationId,
+                rolleId: delivery.rolleId,
+                confirmed: true,
+            })
+            .onConflict(['registry', 'personenkontextId'])
+            .merge(['confirmed', 'updatedAt'])
+            .execute();
     }
 
     public async remove(registryId: string, personenkontextIds: PersonenkontextID[]): Promise<void> {
