@@ -822,6 +822,14 @@ describe('SchulconnexPushHandler', () => {
                 return new RollenerweiterungDeletedEvent(organisationId, rolleId, registry.serviceProviderId);
             }
 
+            /** Behaves like a keyset-paginated query over the given IDs */
+            function keysetPage(ids: PersonID[]): (count: number, afterPersonId?: PersonID) => PersonID[] {
+                const sorted: PersonID[] = [...ids].sort();
+
+                return (count: number, afterPersonId?: PersonID): PersonID[] =>
+                    sorted.filter((id: PersonID) => afterPersonId === undefined || id > afterPersonId).slice(0, count);
+            }
+
             function sortableIds(prefix: string, count: number): PersonID[] {
                 return Array.from(
                     { length: count },
@@ -886,17 +894,24 @@ describe('SchulconnexPushHandler', () => {
             });
 
             it('should page through both sources without skipping or repeating persons', async () => {
-                // Both sources return full pages; the merged page ends within the delivery page
+                // Both sources start with a full page; the first merged page ends within the delivery page
                 const holders: PersonID[] = sortableIds('a', maxBatchSize);
                 const delivered: PersonID[] = [holders[0]!, ...sortableIds('0', maxBatchSize - 1)];
-                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree
-                    .mockResolvedValueOnce(
-                        holders.map((id: PersonID) => ({ personId: id, personenkontextIds: [`kontext-of-${id}`] })),
-                    )
-                    .mockResolvedValueOnce([]);
-                deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree
-                    .mockResolvedValueOnce(delivered)
-                    .mockResolvedValueOnce([]);
+                const nextHolders: (count: number, afterPersonId?: PersonID) => PersonID[] = keysetPage(holders);
+                const nextDelivered: (count: number, afterPersonId?: PersonID) => PersonID[] = keysetPage(delivered);
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockImplementation(
+                    (_: string, __: string, count: number, afterPersonId?: PersonID) =>
+                        Promise.resolve(
+                            nextHolders(count, afterPersonId).map((id: PersonID) => ({
+                                personId: id,
+                                personenkontextIds: [`kontext-of-${id}`],
+                            })),
+                        ),
+                );
+                deliveryRepoMock.findPersonIdsWithRolleInOrganisationTree.mockImplementation(
+                    (_: string[], __: string, ___: string, count: number, afterPersonId?: PersonID) =>
+                        Promise.resolve(nextDelivered(count, afterPersonId)),
+                );
 
                 const result: Result<void, DomainError> =
                     await sut.handleRollenerweiterungDeletedEvent(createDeletedEvent());
@@ -904,9 +919,12 @@ describe('SchulconnexPushHandler', () => {
                 const reconciled: PersonID[] = deliveryRepoMock.findByRegistryAndPerson.mock.calls.map(
                     ([, id]: [string, PersonID]) => id,
                 );
-                const expectedFirstPage: PersonID[] = [...sortableIds('0', maxBatchSize - 1), holders[0]!];
                 expect(result).toEqual(Ok());
-                expect(reconciled).toEqual(expectedFirstPage);
+                expect(reconciled).toEqual([...new Set([...holders, ...delivered])].sort());
+                expect(reconciled).toHaveLength(2 * maxBatchSize - 1);
+                expect(personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree).toHaveBeenCalledTimes(
+                    2,
+                );
                 expect(
                     personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
                 ).toHaveBeenNthCalledWith(2, organisationId, rolleId, maxBatchSize, holders[0]);
