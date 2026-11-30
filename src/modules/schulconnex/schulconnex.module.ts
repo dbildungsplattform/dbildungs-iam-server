@@ -10,6 +10,7 @@ import { PersonInfoController } from './api/personinfo/person-info.controller.js
 import { PersonenInfoService } from './domain/personeninfo/personeninfo.service.js';
 import { SchulconnexRepo } from './persistence/schulconnex.repo.js';
 import { SchulconnexPushRegistryRepo } from './push-api/persistence/schulconnex-push-registry.repo.js';
+import { SchulconnexPushDeliveryRepo } from './push-api/persistence/schulconnex-push-delivery.repo.js';
 import { EntityAggregateMapper } from '../person/mapper/entity-aggregate.mapper.js';
 import { EmailMicroserviceModule } from '../email-microservice/email-microservice.module.js';
 import { SchulconnexPushAdapter } from './push-api/adapter/domain/schulconnex-push.adapter.js';
@@ -31,6 +32,7 @@ import { SchulconnexPushHandler } from './push-api/domain/schulconnex-push-handl
         SchulconnexRepo,
         EntityAggregateMapper,
         SchulconnexPushRegistryRepo,
+        SchulconnexPushDeliveryRepo,
         SchulconnexPushApiClient,
         SchulconnexPushAdapter,
         SchulconnexPushHandler,

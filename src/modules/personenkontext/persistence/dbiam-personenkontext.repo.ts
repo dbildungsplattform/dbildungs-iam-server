@@ -55,6 +55,11 @@ export type ExternalPkData = {
     serviceProvider?: ServiceProvider<true>[];
 };
 
+export type PersonWithPersonenkontextIds = {
+    personId: PersonID;
+    personenkontextIds: PersonenkontextID[];
+};
+
 export type KontextWithOrgaAndRolle = {
     personenkontext: Personenkontext<true>;
     organisation: Organisation<true>;
@@ -721,7 +726,6 @@ export class DBiamPersonenkontextRepo {
         personId: PersonID,
         serviceProviderId: ServiceProviderID,
     ): Promise<KontextWithOrgaAndRolle[]> {
-        // this already uses rollenerweiterungen which will be important in next ticket
         const kontexteByPerson: Map<PersonID, KontextWithOrgaAndRolle[]> =
             await this.findByPersonIdsAndServiceprovidersWithOrgaAndRolle([personId], [serviceProviderId], {
                 all: true,
@@ -730,5 +734,49 @@ export class DBiamPersonenkontextRepo {
         return (kontexteByPerson.get(personId) ?? []).filter(
             (kontext: KontextWithOrgaAndRolle) => kontext.organisation.typ !== OrganisationsTyp.KLASSE,
         );
+    }
+
+    /**
+     * Persons with their non-Klasse Personenkontexte holding the rolle at the organisation or at any organisation
+     * below it (administriert_von), i.e. the Personenkontexte a Rollenerweiterung at this organisation applies to.
+     * Keyset pagination over person IDs; pass the last returned person ID as afterPersonId to get the next batch.
+     */
+    public async findNonKlassenKontexteWithRolleInOrganisationTree(
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+        count: number,
+        afterPersonId?: PersonID,
+    ): Promise<PersonWithPersonenkontextIds[]> {
+        const cursorClause: string = afterPersonId ? 'AND pk.person_id > ?' : '';
+        const query: string = `
+            WITH RECURSIVE tree AS (
+                SELECT o.id, o.typ FROM public.organisation o WHERE o.id = ?
+                UNION
+                SELECT c.id, c.typ FROM public.organisation c INNER JOIN tree t ON c.administriert_von = t.id
+            )
+            SELECT pk.person_id AS person_id, array_agg(pk.id ORDER BY pk.id) AS personenkontext_ids
+            FROM public.personenkontext pk
+                INNER JOIN tree t ON t.id = pk.organisation_id
+            WHERE pk.rolle_id = ?
+                AND t.typ IS DISTINCT FROM '${OrganisationsTyp.KLASSE}'
+                ${cursorClause}
+            GROUP BY pk.person_id
+            ORDER BY pk.person_id
+            LIMIT ?
+        `;
+
+        const params: (string | number)[] = afterPersonId
+            ? [organisationId, rolleId, afterPersonId, count]
+            : [organisationId, rolleId, count];
+
+        const rows: { person_id: PersonID; personenkontext_ids: PersonenkontextID[] }[] = await this.em.execute(
+            query,
+            params,
+        );
+
+        return rows.map((row: { person_id: PersonID; personenkontext_ids: PersonenkontextID[] }) => ({
+            personId: row.person_id,
+            personenkontextIds: row.personenkontext_ids,
+        }));
     }
 }

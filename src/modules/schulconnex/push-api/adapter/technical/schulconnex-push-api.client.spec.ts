@@ -1,4 +1,5 @@
 import { HttpModule, HttpService } from '@nestjs/axios';
+import { type ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { AxiosError, type AxiosResponse } from 'axios';
 import { of, throwError } from 'rxjs';
@@ -7,6 +8,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, t
 
 import { ConfigTestModule, LoggingTestModule } from '../../../../../../test/utils/index.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
+import { type ServerConfig } from '../../../../../shared/config/index.js';
+import { type SchulconnexConfig } from '../../../../../shared/config/schulconnex.config.js';
 import { SchulconnexPushError } from '../../../../../shared/error/index.js';
 import { PersonenInfoKontextOrganisationDtoV2 } from '../../../api/personinfo/v2/person-info-kontext-organisation.response.v2.js';
 import { PersonInfoKontextDtoV2 } from '../../../api/personinfo/v2/person-info-kontext.response.v2.js';
@@ -263,12 +266,13 @@ describe('SchulconnexPushApiClient', () => {
             }
         });
 
-        it('should not retry on client errors', async () => {
+        it('should neither retry nor accept a 404 on upserts', async () => {
             const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
 
-            const result: Result<void, unknown> = await sut.deletePerson(
+            const result: Result<void, unknown> = await sut.upsertPerson(
                 createRegistry(`${server.url}/unknown-prefix`),
                 'person-1',
+                new PersonInfoPersonDtoV2({ familienname: 'Test', vorname: 'Anna', familiennamen: 'Test' }),
             );
 
             expectPushError(result);
@@ -286,14 +290,33 @@ describe('SchulconnexPushApiClient', () => {
             expect(requestSpy).toHaveBeenCalledTimes(2);
         });
 
-        it.each([400, 404])('should not retry on status %s', async (status: number) => {
+        it('should neither retry nor accept other client errors on deletions', async () => {
             const requestSpy: MockInstance = vi
                 .spyOn(httpService, 'request')
-                .mockReturnValue(throwError(() => createAxiosError(status)));
+                .mockReturnValue(throwError(() => createAxiosError(400)));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(false);
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['person', 404],
+            ['person', 410],
+            ['personenkontext', 404],
+            ['personenkontext', 410],
+        ])('should treat deleting an unknown %s (status %s) as success', async (resource: string, status: number) => {
+            const requestSpy: MockInstance = vi
+                .spyOn(httpService, 'request')
+                .mockReturnValue(throwError(() => createAxiosError(status)));
+
+            const result: Result<void, unknown> =
+                resource === 'person'
+                    ? await sut.deletePerson(registry, 'person-1')
+                    : await sut.deletePersonenkontext(registry, 'person-1', 'kontext-1');
+
+            expect(result.ok).toBe(true);
             expect(requestSpy).toHaveBeenCalledTimes(1);
         });
 
@@ -307,6 +330,102 @@ describe('SchulconnexPushApiClient', () => {
 
             expect(result.ok).toBe(true);
             expect(requestSpy).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('throttling', () => {
+        const maxRequestsPerSecond: number = 20;
+        const minIntervalMs: number = 1000 / maxRequestsPerSecond;
+        // Timers may fire a little early due to millisecond rounding
+        const toleranceMs: number = 5;
+
+        let throttledSut: SchulconnexPushApiClient;
+        let requestTimes: number[];
+
+        beforeEach(() => {
+            const config: SchulconnexConfig = {
+                LIMIT_PERSONENINFO: 1,
+                PUSH_MAX_ATTEMPTS: 2,
+                PUSH_RETRY_DELAY_MS: 1,
+                PUSH_REQUEST_TIMEOUT_MS: 200,
+                PUSH_MAX_REQUESTS_PER_SECOND: maxRequestsPerSecond,
+                PUSH_MAX_BATCH_SIZE: 1,
+            };
+            throttledSut = new SchulconnexPushApiClient(httpService, loggerMock, {
+                getOrThrow: () => config,
+            } as unknown as ConfigService<ServerConfig>);
+            requestTimes = [];
+            vi.spyOn(httpService, 'request').mockImplementation(() => {
+                requestTimes.push(Date.now());
+                return of({} as AxiosResponse);
+            });
+        });
+
+        it('should space concurrent requests to the same registry by the configured rate', async () => {
+            const results: Result<void, unknown>[] = await Promise.all([
+                throttledSut.deletePerson(registry, 'person-1'),
+                throttledSut.deletePerson(registry, 'person-2'),
+                throttledSut.deletePerson(registry, 'person-3'),
+            ]);
+
+            expect(results.every((result: Result<void, unknown>) => result.ok)).toBe(true);
+            expect(requestTimes).toHaveLength(3);
+            expect(requestTimes[1]! - requestTimes[0]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
+            expect(requestTimes[2]! - requestTimes[1]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
+        });
+
+        it('should throttle retries like regular requests', async () => {
+            vi.mocked(httpService.request).mockImplementationOnce(() => {
+                requestTimes.push(Date.now());
+                return throwError(() => createAxiosError(503));
+            });
+
+            const result: Result<void, unknown> = await throttledSut.deletePerson(registry, 'person-1');
+
+            expect(result.ok).toBe(true);
+            expect(requestTimes).toHaveLength(2);
+            expect(requestTimes[1]! - requestTimes[0]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
+        });
+
+        it('should not release a burst of requests after the event loop was blocked', async () => {
+            const blockMs: number = 6 * minIntervalMs;
+            vi.mocked(httpService.request).mockImplementationOnce(() => {
+                requestTimes.push(Date.now());
+                const blockedUntil: number = Date.now() + blockMs;
+                while (Date.now() < blockedUntil) {
+                    // busy-wait to simulate an event-loop pause, so pending timers become overdue
+                }
+                return of({} as AxiosResponse);
+            });
+
+            await Promise.all(
+                ['person-1', 'person-2', 'person-3', 'person-4', 'person-5'].map((personId: string) =>
+                    throttledSut.deletePerson(registry, personId),
+                ),
+            );
+
+            expect(requestTimes).toHaveLength(5);
+            for (let i: number = 2; i < requestTimes.length; i++) {
+                expect(requestTimes[i]! - requestTimes[i - 1]!).toBeGreaterThanOrEqual(minIntervalMs - toleranceMs);
+            }
+        });
+
+        it('should throttle each registry independently', async () => {
+            const otherRegistry: SchulconnexPushRegistry<true> = SchulconnexPushRegistry.construct(
+                'registry-2',
+                new Date(),
+                new Date(),
+                'service-provider-2',
+                server.url,
+            );
+
+            await Promise.all([
+                throttledSut.deletePerson(registry, 'person-1'),
+                throttledSut.deletePerson(otherRegistry, 'person-1'),
+            ]);
+
+            expect(requestTimes).toHaveLength(2);
+            expect(requestTimes[1]! - requestTimes[0]!).toBeLessThan(minIntervalMs - toleranceMs);
         });
     });
 });
