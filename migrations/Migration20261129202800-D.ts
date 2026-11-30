@@ -7,7 +7,7 @@ import { Migration } from '@mikro-orm/migrations';
  * be deleted from the target system once they lose access.
  */
 export class Migration20261129202800 extends Migration {
-    public async up(): Promise<void> {
+    public override up(): void {
         this.addSql(`
             WITH RECURSIVE
                 expanded_rollenerweiterung AS (
@@ -40,6 +40,8 @@ export class Migration20261129202800 extends Migration {
         `);
     }
 
-    /** Backfilled and newly recorded deliveries cannot be told apart; reverting the structural migration drops them */
-    public override async down(): Promise<void> {}
+    public override down(): void {
+        // Intentionally empty: backfilled and newly recorded deliveries cannot be told apart, and reverting the
+        // structural migration drops the table anyway. Not overriding down() would make this migration irreversible.
+    }
 }

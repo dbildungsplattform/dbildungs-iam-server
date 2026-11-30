@@ -1,6 +1,6 @@
 import { EntityManager } from '@mikro-orm/postgresql';
 import { Injectable } from '@nestjs/common';
-import { randomUUID } from 'crypto';
+import { randomUUID } from 'node:crypto';
 import { OrganisationID, PersonenkontextID, PersonID, RolleID } from '../../../../shared/types/aggregate-ids.types.js';
 import { SchulconnexPushDelivery } from '../domain/schulconnex-push-delivery.js';
 import { SchulconnexPushDeliveryEntity } from './schulconnex-push-delivery.entity.js';
