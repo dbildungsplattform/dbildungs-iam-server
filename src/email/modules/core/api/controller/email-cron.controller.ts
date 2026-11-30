@@ -1,13 +1,15 @@
-import { Controller, Delete, UseFilters } from '@nestjs/common';
+import { Controller, Delete, UseFilters, UseGuards } from '@nestjs/common';
+import { AuthGuard } from '@nestjs/passport';
 import { ApiInternalServerErrorResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { EmailExceptionFilter } from '../../error/email-exception-filter.js';
-import { CronDeleteEmailsAddressesService } from '../../domain/cron-delete-email-addresses.service.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
+import { CronDeleteEmailsAddressesService } from '../../domain/cron-delete-email-addresses.service.js';
+import { EmailExceptionFilter } from '../../error/email-exception-filter.js';
 
 @ApiTags('email')
 @Controller({ path: 'cron' })
 @UseFilters(new EmailExceptionFilter())
+@UseGuards(AuthGuard('api-key'))
 export class EmailCronController {
     public constructor(
         private readonly cronDeleteEmailsAddressesService: CronDeleteEmailsAddressesService,
