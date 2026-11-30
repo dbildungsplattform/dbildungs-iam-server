@@ -150,6 +150,35 @@ describe('SchulconnexPushDeliveryRepo', () => {
         });
     });
 
+    describe('markPending', () => {
+        it('should only mark the given deliveries of the registry as pending', async () => {
+            const personId: PersonID = faker.string.uuid();
+            const marked: Omit<SchulconnexPushDelivery, 'confirmed'> = createDelivery({ personId });
+            const kept: Omit<SchulconnexPushDelivery, 'confirmed'> = createDelivery({ personId });
+            const otherRegistryDelivery: Omit<SchulconnexPushDelivery, 'confirmed'> = {
+                ...marked,
+                registryId: otherRegistryId,
+            };
+            await Promise.all(
+                [marked, kept, otherRegistryDelivery].map((delivery: Omit<SchulconnexPushDelivery, 'confirmed'>) =>
+                    sut.confirm(delivery),
+                ),
+            );
+
+            await sut.markPending(registryId, [marked.personenkontextId]);
+
+            await expect(sut.findByRegistryAndPerson(registryId, personId)).resolves.toEqual(
+                expect.arrayContaining([
+                    { ...marked, confirmed: false },
+                    { ...kept, confirmed: true },
+                ]),
+            );
+            await expect(sut.findByRegistryAndPerson(otherRegistryId, personId)).resolves.toEqual([
+                { ...otherRegistryDelivery, confirmed: true },
+            ]);
+        });
+    });
+
     describe('remove', () => {
         it('should only remove the given deliveries of the registry', async () => {
             const personId: PersonID = faker.string.uuid();

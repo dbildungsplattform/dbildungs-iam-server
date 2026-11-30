@@ -83,6 +83,15 @@ export class SchulconnexPushDeliveryRepo {
             .execute();
     }
 
+    /** For deliveries whose Personenkontexte were deleted from the target system, but which are still needed */
+    public async markPending(registryId: string, personenkontextIds: PersonenkontextID[]): Promise<void> {
+        await this.em.nativeUpdate(
+            SchulconnexPushDeliveryEntity,
+            { registry: registryId, personenkontextId: { $in: personenkontextIds } },
+            { confirmed: false, updatedAt: new Date() },
+        );
+    }
+
     public async remove(registryId: string, personenkontextIds: PersonenkontextID[]): Promise<void> {
         if (personenkontextIds.length === 0) {
             return;
