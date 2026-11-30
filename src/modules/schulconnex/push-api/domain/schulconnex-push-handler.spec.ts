@@ -291,10 +291,35 @@ describe('SchulconnexPushHandler', () => {
                     personId,
                     otherKontext.personenkontext.id,
                 );
+                expect(deliveryRepoMock.markPending).toHaveBeenCalledExactlyOnceWith(registry.id, [
+                    otherKontext.personenkontext.id,
+                ]);
+                expect(deliveryRepoMock.markPending).toHaveBeenCalledBefore(adapterMock.deletePersonenkontext);
                 expect(deliveryRepoMock.remove).toHaveBeenCalledExactlyOnceWith(registry.id, [
                     otherKontext.personenkontext.id,
                 ]);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledBefore(deliveryRepoMock.remove);
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+            });
+
+            it('should not delete anything when marking the deliveries pending fails', async () => {
+                const error: Error = new Error('db failed');
+                deliveryRepoMock.markPending.mockRejectedValueOnce(error);
+                mockState([kontext], [createDelivery(registry, otherKontext.personenkontext.id)]);
+                const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdatedEvent();
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expect(result).toEqual(
+                    Err(
+                        new SchulconnexPushError(
+                            `[EventID: ${event.eventID}] Schulconnex push for person ${personId} failed`,
+                            [error],
+                        ),
+                    ),
+                );
+                expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+                expect(deliveryRepoMock.remove).not.toHaveBeenCalled();
             });
 
             it('should delete all contexts and then the person when no context grants access anymore', async () => {
@@ -329,13 +354,11 @@ describe('SchulconnexPushHandler', () => {
                     otherKontext.personenkontext.id,
                 ]);
                 expect(adapterMock.deletePerson).toHaveBeenCalledBefore(deliveryRepoMock.remove);
-                expect(deliveryRepoMock.markPending).toHaveBeenNthCalledWith(1, registry.id, [
+                expect(deliveryRepoMock.markPending).toHaveBeenCalledExactlyOnceWith(registry.id, [
                     kontext.personenkontext.id,
-                ]);
-                expect(deliveryRepoMock.markPending).toHaveBeenNthCalledWith(2, registry.id, [
                     otherKontext.personenkontext.id,
                 ]);
-                expect(deliveryRepoMock.markPending).toHaveBeenCalledBefore(adapterMock.deletePerson);
+                expect(deliveryRepoMock.markPending).toHaveBeenCalledBefore(adapterMock.deletePersonenkontext);
                 expect(personRepoMock.findById).not.toHaveBeenCalled();
             });
 
@@ -429,19 +452,27 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
             });
 
-            it('should keep the delivery when deleting a context fails', async () => {
+            it('should remove the deliveries of deleted contexts and keep the failed one pending', async () => {
                 const error: DomainError = new DomainErrorMock('delete failed');
-                adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(error));
+                adapterMock.deletePersonenkontext.mockResolvedValueOnce(Ok()).mockResolvedValueOnce(Err(error));
                 mockState(
                     [kontext],
-                    [createDelivery(registry, kontext.personenkontext.id), createDelivery(registry, 'stale')],
+                    [
+                        createDelivery(registry, kontext.personenkontext.id),
+                        createDelivery(registry, 'stale-1'),
+                        createDelivery(registry, 'stale-2'),
+                    ],
                 );
                 const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdatedEvent();
 
                 const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
 
                 expectFailure(result, event, [error]);
-                expect(deliveryRepoMock.remove).not.toHaveBeenCalled();
+                expect(deliveryRepoMock.markPending).toHaveBeenCalledExactlyOnceWith(registry.id, [
+                    'stale-1',
+                    'stale-2',
+                ]);
+                expect(deliveryRepoMock.remove).toHaveBeenCalledExactlyOnceWith(registry.id, ['stale-1']);
             });
 
             it('should keep the deliveries when deleting the person fails, so the deletion is retried', async () => {
@@ -460,7 +491,7 @@ describe('SchulconnexPushHandler', () => {
                 expect(deliveryRepoMock.remove).not.toHaveBeenCalled();
             });
 
-            it('should only mark the contexts deleted from the target as pending when a context deletion fails', async () => {
+            it('should keep all deliveries pending and not delete the person when a context deletion fails', async () => {
                 const error: DomainError = new DomainErrorMock('delete failed');
                 adapterMock.deletePersonenkontext.mockResolvedValueOnce(Ok()).mockResolvedValueOnce(Err(error));
                 mockState(
@@ -477,7 +508,9 @@ describe('SchulconnexPushHandler', () => {
                 expectFailure(result, event, [error]);
                 expect(deliveryRepoMock.markPending).toHaveBeenCalledExactlyOnceWith(registry.id, [
                     kontext.personenkontext.id,
+                    otherKontext.personenkontext.id,
                 ]);
+                expect(deliveryRepoMock.remove).not.toHaveBeenCalled();
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 

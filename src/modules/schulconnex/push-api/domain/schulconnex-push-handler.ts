@@ -553,10 +553,11 @@ export class SchulconnexPushHandler {
     }
 
     /**
+     * The deliveries are marked pending before anything is deleted, so they never claim a Personenkontext to be in the
+     * target system when it may already be gone (e.g. the process stops between the deletion and the database write).
+     * If such a Personenkontext grants access again, it is pushed again together with the person.
      * Deliveries are only removed after the target system accepted the deletion. When no Personenkontext is left, the
-     * person is deleted as well and the deliveries are kept until then, so a failed person deletion is retried. Kept
-     * deliveries are marked pending, as their Personenkontexte are no longer in the target system: if they grant access
-     * again before the retry, they are pushed again together with the person.
+     * person is deleted as well and the deliveries are kept until then, so a failed person deletion is retried.
      */
     private async deleteStaleKontexte(
         personId: PersonID,
@@ -568,6 +569,8 @@ export class SchulconnexPushHandler {
         if (stale.length === 0) {
             return Ok();
         }
+
+        await this.deliveryRepo.markPending(registry.id, stale);
 
         for (const personenkontextId of stale) {
             // eslint-disable-next-line no-await-in-loop
@@ -581,10 +584,10 @@ export class SchulconnexPushHandler {
                 return result;
             }
 
-            // eslint-disable-next-line no-await-in-loop
-            await (deletePerson
-                ? this.deliveryRepo.markPending(registry.id, [personenkontextId])
-                : this.deliveryRepo.remove(registry.id, [personenkontextId]));
+            if (!deletePerson) {
+                // eslint-disable-next-line no-await-in-loop
+                await this.deliveryRepo.remove(registry.id, [personenkontextId]);
+            }
         }
 
         if (deletePerson) {
