@@ -1,7 +1,6 @@
 import { Controller, Delete, UseFilters } from '@nestjs/common';
 import { ApiInternalServerErrorResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
-import { Public } from '../../decorator/public.decorator.js';
 import { EmailExceptionFilter } from '../../error/email-exception-filter.js';
 import { CronDeleteEmailsAddressesService } from '../../domain/cron-delete-email-addresses.service.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
@@ -16,7 +15,6 @@ export class EmailCronController {
     ) {}
 
     @Delete('delete')
-    @Public()
     @ApiOperation({ description: 'Delete all email addresses marked for deletion by cron' })
     @ApiOkResponse({
         description: 'All email addresses marked for deletion by cron have been deleted.',
