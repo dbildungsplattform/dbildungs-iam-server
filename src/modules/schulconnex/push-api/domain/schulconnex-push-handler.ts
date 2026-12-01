@@ -15,7 +15,7 @@ import { KafkaPersonenkontextUpdatedEvent } from '../../../../shared/events/kafk
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
 import { PersonenkontextEventKontextData } from '../../../../shared/events/personenkontext-event.types.js';
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
-import { PersonenkontextID, PersonID, RolleID } from '../../../../shared/types/aggregate-ids.types.js';
+import { OrganisationID, PersonenkontextID, PersonID, RolleID } from '../../../../shared/types/aggregate-ids.types.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
 import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
@@ -23,17 +23,18 @@ import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
 import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
 import { PersonEmailResponse } from '../../../person/api/person-email-response.js';
-import { PersonRepository } from '../../../person/persistence/person.repository.js';
 import {
     DBiamPersonenkontextRepo,
     KontextWithOrgaAndRolle,
 } from '../../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { Rolle } from '../../../rolle/domain/rolle.js';
 import { RolleRepo } from '../../../rolle/repo/rolle.repo.js';
-import { PersonenInfoData } from '../../domain/personeninfo/personeninfo-data.js';
 import { SchulconnexPushAdapter } from '../adapter/domain/schulconnex-push.adapter.js';
 import { SchulconnexPushRegistryRepo } from '../persistence/schulconnex-push-registry.repo.js';
 import { SchulconnexPushRegistry } from './schulconnex-push-registry.js';
+import { OrganisationRepository } from '../../../organisation/persistence/organisation.repository.js';
+import { SchulconnexPushPersonenkontextDto } from '../adapter/domain/schulconnex-push.dto.js';
+import { Organisation } from '../../../organisation/domain/organisation.js';
 
 type EmailSource =
     | {
@@ -46,6 +47,12 @@ type EmailSource =
 
 export type KeepAliveFn = () => void;
 
+type PushAdditionalData = {
+    organisations: Map<OrganisationID, Organisation<true, false>>;
+    userLocks: UserLock[];
+    email: Option<PersonEmailResponse>;
+};
+
 @Injectable()
 export class SchulconnexPushHandler {
     private readonly personUpdateMutexes: Map<PersonID, Mutex> = new Map();
@@ -54,8 +61,8 @@ export class SchulconnexPushHandler {
         private readonly logger: ClassLogger,
         private readonly registryRepo: SchulconnexPushRegistryRepo,
         private readonly rolleRepo: RolleRepo,
-        private readonly personRepo: PersonRepository,
         private readonly personenkontextRepo: DBiamPersonenkontextRepo,
+        private readonly organisationRepo: OrganisationRepository,
         private readonly userLockRepo: UserLockRepository,
         private readonly emailResolverService: EmailResolverService,
         private readonly adapter: SchulconnexPushAdapter,
@@ -289,42 +296,59 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
-        const data: Result<PersonenInfoData, DomainError> = await this.loadPushData(event.person.id);
+        const data: Result<PushAdditionalData, DomainError> = await this.loadPushAdditionalData(
+            event.person.id,
+            kontexteToUpsert,
+        );
 
         if (!data.ok) {
             return data;
         }
 
-        const kontexte: KontextWithOrgaAndRolle[] = [];
-
-        for (const pk of kontexteToUpsert) {
-            const kontext: Option<KontextWithOrgaAndRolle> = data.value.kontexteWithOrgaAndRolle.find(
-                (candidate: KontextWithOrgaAndRolle) => candidate.personenkontext.id === pk.id,
-            );
-
-            if (!kontext) {
-                return Err(new SchulconnexPushError(`Personenkontext ${pk.id} not found`));
-            }
-
-            kontexte.push(kontext);
-        }
-
         if (!hadRelevantKontexte) {
-            const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, data.value.person);
+            const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
+                id: event.person.id,
+                vorname: event.person.vorname,
+                familienname: event.person.familienname,
+            });
+
             keepAlive?.();
-            if (!result.ok) {
-                return result;
+
+            if (!personResult.ok) {
+                return personResult;
             }
         }
 
-        for (const kontext of kontexte) {
-            // eslint-disable-next-line no-await-in-loop
-            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
-                registry,
-                kontext,
-                data.value.userLocks,
-                data.value.email,
+        for (const eventKontext of kontexteToUpsert) {
+            const organisation: Organisation<true, false> | undefined = data.value.organisations.get(
+                eventKontext.orgaId,
             );
+
+            if (!organisation) {
+                return Err(new SchulconnexPushError(`Organisation ${eventKontext.orgaId} not found`));
+            }
+
+            const pushKontext: SchulconnexPushPersonenkontextDto = {
+                id: eventKontext.id,
+                personId: event.person.id,
+
+                rolleId: eventKontext.rolleId,
+                rolle: eventKontext.rolle,
+
+                organisation: {
+                    id: eventKontext.orgaId,
+                    kennung: eventKontext.orgaKennung,
+                    typ: eventKontext.orgaTyp,
+                    name: organisation.name,
+                },
+
+                userLocks: data.value.userLocks,
+                email: data.value.email,
+            };
+
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(registry, pushKontext);
+
             keepAlive?.();
             if (!result.ok) {
                 return result;
@@ -354,30 +378,30 @@ export class SchulconnexPushHandler {
             rollen.get(pk.rolleId)?.serviceProviderIds.includes(registry.serviceProviderId) === true;
     }
 
-    private async loadPushData(personId: PersonID): Promise<Result<PersonenInfoData, DomainError>> {
-        const [person, kontexteWithOrgaAndRolle, userLocks, emails]: [
-            Option<PersonenInfoData['person']>,
-            PersonenInfoData['kontexteWithOrgaAndRolle'],
-            PersonenInfoData['userLocks'],
-            Result<Map<PersonID, PersonenInfoData['email']>, DomainError>,
+    private async loadPushAdditionalData(
+        personId: PersonID,
+        kontexte: PersonenkontextEventKontextData[],
+    ): Promise<Result<PushAdditionalData, DomainError>> {
+        const organisationIds: OrganisationID[] = [
+            ...new Set(kontexte.map((kontext: PersonenkontextEventKontextData) => kontext.orgaId)),
+        ];
+
+        const [organisations, userLocks, emails]: [
+            Map<OrganisationID, Organisation<true, false>>,
+            UserLock[],
+            Result<Map<PersonID, PersonEmailResponse | undefined>, DomainError>,
         ] = await Promise.all([
-            this.personRepo.findById(personId),
-            this.personenkontextRepo.findByPersonWithOrgaAndRolle(personId),
+            this.organisationRepo.findByIds(organisationIds),
             this.userLockRepo.findByPersonId(personId),
             this.emailResolverService.findEmailsBySpshPersons([personId]),
         ]);
-
-        if (!person) {
-            return Err(new SchulconnexPushError(`Person ${personId} not found`));
-        }
 
         if (!emails.ok) {
             return emails;
         }
 
         return Ok({
-            person,
-            kontexteWithOrgaAndRolle,
+            organisations,
             userLocks,
             email: emails.value.get(personId),
         });
@@ -425,12 +449,28 @@ export class SchulconnexPushHandler {
                 );
 
             for (const kontext of kontexte) {
+                const pushKontext: SchulconnexPushPersonenkontextDto = {
+                    id: kontext.personenkontext.id,
+                    personId: kontext.personenkontext.personId,
+
+                    rolleId: kontext.rolle.id,
+                    rolle: kontext.rolle.rollenart,
+
+                    organisation: {
+                        id: kontext.organisation.id,
+                        kennung: kontext.organisation.kennung,
+                        name: kontext.organisation.name,
+                        typ: kontext.organisation.typ,
+                    },
+
+                    userLocks,
+                    email,
+                };
+
                 // eslint-disable-next-line no-await-in-loop
                 const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
                     registry,
-                    kontext,
-                    userLocks,
-                    email,
+                    pushKontext,
                 );
                 keepAlive?.();
 
