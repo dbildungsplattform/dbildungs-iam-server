@@ -15,60 +15,44 @@ import { SharedExceptionFilter } from '../../../shared/filter/shared-exception-f
 import { ValidationExceptionFilter } from '../../../shared/filter/validation-exception-filter.js';
 import { Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
-import { EmailResolverModule } from '../../email-resolver/email-resolver.module.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonRepository } from '../../person/persistence/person.repository.js';
-import { PersonModule } from '../../person/person.module.js';
+import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
 import {
-    DBiamPersonenkontextRepo,
     type ExternalPkData,
-} from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
-import { PersonenKontextModule } from '../../personenkontext/personenkontext.module.js';
+    PersonenkontextExternalDataRepo,
+} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
-import { RolleModule } from '../../rolle/rolle.module.js';
 import { ServiceProvider } from '../../service-provider/domain/service-provider.js';
-import { ServiceProviderModule } from '../../service-provider/service-provider.module.js';
 import { UserExternaldataService } from '../domain/user-externaldata.service.js';
 import { AuthenticationExceptionFilter } from './authentication-exception-filter.js';
 import { UserExternalDataV2Response } from './externaldata/user-externaldata-v2.response.js';
 import { KeycloakInternalController } from './keycloakinternal.controller.js';
-import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
+import { OrganisationExternalReadRepo } from '../../organisation/persistence/organisation-external-read.repo.js';
 
 describe('KeycloakInternalController', () => {
     let module: TestingModule;
     let keycloakinternalController: KeycloakInternalController;
-    let dbiamPersonenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
-    let personRepoMock: DeepMocked<PersonRepository>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalDataRepo>;
+    let personRepoMock: DeepMocked<PersonExternalDataRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
 
     beforeAll(async () => {
         module = await Test.createTestingModule({
-            imports: [
-                CommonTestModule,
-                ServiceProviderModule,
-                DatabaseTestModule.forRoot({ isDatabaseRequired: true }),
-                PersonModule,
-                PersonenKontextModule,
-                RolleModule,
-                EmailResolverModule,
-            ],
+            imports: [CommonTestModule, DatabaseTestModule.forRoot({ isDatabaseRequired: true })],
             providers: [
                 KeycloakInternalController,
                 UserExternaldataService,
+                { provide: PersonExternalDataRepo, useValue: createMock(PersonExternalDataRepo) },
+                { provide: PersonenkontextExternalDataRepo, useValue: createMock(PersonenkontextExternalDataRepo) },
+                { provide: EmailResolverService, useValue: createMock(EmailResolverService) },
                 ExternalDataCacheInterceptor,
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
-                { provide: OrganisationRepository, useValue: createMock(OrganisationRepository) },
+                { provide: OrganisationExternalReadRepo, useValue: createMock(OrganisationExternalReadRepo) },
                 { provide: APP_FILTER, useClass: ValidationExceptionFilter },
                 { provide: APP_FILTER, useClass: AuthenticationExceptionFilter },
                 { provide: APP_FILTER, useClass: SharedExceptionFilter },
             ],
         })
-            .overrideProvider(PersonRepository)
-            .useValue(createMock(PersonRepository))
-            .overrideProvider(DBiamPersonenkontextRepo)
-            .useValue(createMock(DBiamPersonenkontextRepo))
-            .overrideProvider(EmailResolverService)
-            .useValue(createMock(EmailResolverService))
             .overrideProvider(ExternalDataCacheInterceptor)
             .useValue(createMock(ExternalDataCacheInterceptor))
             .compile();
@@ -76,8 +60,8 @@ describe('KeycloakInternalController', () => {
         await DatabaseTestModule.setupDatabase(module.get(MikroORM));
 
         keycloakinternalController = module.get(KeycloakInternalController);
-        dbiamPersonenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
-        personRepoMock = module.get(PersonRepository);
+        personenkontextRepoMock = module.get(PersonenkontextExternalDataRepo);
+        personRepoMock = module.get(PersonExternalDataRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
     });
 
@@ -122,8 +106,8 @@ describe('KeycloakInternalController', () => {
             ];
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
             const result: UserExternalDataV2Response = await keycloakinternalController.getExternalDataV2({
                 sub: keycloakSub,
@@ -149,8 +133,8 @@ describe('KeycloakInternalController', () => {
             const person: Person<true> = DoFactory.createPerson(true, { keycloakUserId: keycloakSub });
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([]);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
             await expect(
                 keycloakinternalController.getExternalDataV2({ sub: keycloakSub, keycloakClientId }),
@@ -165,8 +149,8 @@ describe('KeycloakInternalController', () => {
             const pkExternalData: ExternalPkData[] = [DoFactory.createExternalPkData()];
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
             await expect(
                 keycloakinternalController.getExternalDataV2({ sub: keycloakSub, keycloakClientId }),
@@ -184,8 +168,8 @@ describe('KeycloakInternalController', () => {
             ];
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
             await expect(
                 keycloakinternalController.getExternalDataV2({ sub: keycloakSub, keycloakClientId }),
@@ -206,8 +190,8 @@ describe('KeycloakInternalController', () => {
             emailAddressResponseMock.oxLoginId = faker.string.uuid();
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
             emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(
                 Ok(emailAddressResponseMock),
             );
@@ -232,8 +216,8 @@ describe('KeycloakInternalController', () => {
             const pkExternalData: ExternalPkData[] = [DoFactory.createExternalPkData({ keycloakClientId })];
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
             const result: UserExternalDataV2Response = await keycloakinternalController.getExternalDataV2({
                 sub: keycloakSub,
@@ -259,8 +243,8 @@ describe('KeycloakInternalController', () => {
             emailAddressResponseMock.oxLoginId = faker.string.uuid();
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
             emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(
                 Ok(emailAddressResponseMock),
             );
@@ -289,8 +273,8 @@ describe('KeycloakInternalController', () => {
             emailAddressResponseMock.oxLoginId = faker.string.uuid();
 
             personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
-            dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce(pkExternalData);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
             emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(
                 Ok(emailAddressResponseMock),
             );

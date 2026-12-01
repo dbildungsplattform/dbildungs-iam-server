@@ -17,7 +17,7 @@ import {
     SichtfreigabeType,
 } from '../../src/modules/personenkontext/domain/personenkontext.enums.js';
 import { Personenkontext } from '../../src/modules/personenkontext/domain/personenkontext.js';
-import type { ExternalPkData } from '../../src/modules/personenkontext/persistence/dbiam-personenkontext.repo.js';
+import type { ExternalPkData } from '../../src/modules/personenkontext/persistence/personenkontext-external-data.repo.js';
 import { RollenArt } from '../../src/modules/rolle/domain/rolle.enums.js';
 import { Rolle as RolleAggregate } from '../../src/modules/rolle/domain/rolle.js';
 import { Rollenerweiterung } from '../../src/modules/rolle/domain/rollenerweiterung.js';

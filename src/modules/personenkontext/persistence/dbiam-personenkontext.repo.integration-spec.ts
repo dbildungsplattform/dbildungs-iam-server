@@ -1,5 +1,5 @@
 import { faker } from '@faker-js/faker';
-import { Collection, EntityManager, type EntityName, MikroORM } from '@mikro-orm/core';
+import { EntityManager, MikroORM } from '@mikro-orm/core';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type Mock, vi } from 'vitest';
 import { createMock, type DeepMocked } from '../../../../test/utils/createMock.js';
@@ -46,25 +46,19 @@ import { RolleFactory } from '../../rolle/domain/rolle.factory.js';
 import { type Rolle } from '../../rolle/domain/rolle.js';
 import { RollenerweiterungFactory } from '../../rolle/domain/rollenerweiterung.factory.js';
 import { RollenSystemRecht } from '../../rolle/domain/systemrecht.js';
-import { RolleServiceProviderEntity } from '../../rolle/entity/rolle-service-provider.entity.js';
 import { RolleRepo } from '../../rolle/repo/rolle.repo.js';
 import { ServiceProviderSystem } from '../../service-provider/domain/service-provider.enum.js';
 import { type ServiceProvider } from '../../service-provider/domain/service-provider.js';
-import { type ServiceProviderMerkmalEntity } from '../../service-provider/repo/service-provider-merkmal.entity.js';
-import { type ServiceProviderRollenartWhitelistEntity } from '../../service-provider/repo/service-provider-rollenart-whitelist.entity.js';
-import { ServiceProviderEntity } from '../../service-provider/repo/service-provider.entity.js';
 import { ServiceProviderModule } from '../../service-provider/service-provider.module.js';
 import { PersonenkontextFactory } from '../domain/personenkontext.factory.js';
 import { mapAggregateToPartial, Personenkontext } from '../domain/personenkontext.js';
 import {
     DBiamPersonenkontextRepo,
     type ErweiterterServiceProviderForPK,
-    type ExternalPkData,
     type KontextWithOrgaAndRolle,
     type RollenCount,
 } from './dbiam-personenkontext.repo.js';
 import { DBiamPersonenkontextRepoInternal } from './internal-dbiam-personenkontext.repo.js';
-import { PersonenkontextEntity } from './personenkontext.entity.js';
 import { PersonenkontextScope } from './personenkontext.scope.js';
 import { InternalRollenerweiterungRepo } from '../../rolle/repo/internal-rollenerweiterung.repo.js';
 
@@ -238,136 +232,6 @@ describe('dbiam Personenkontext Repo', () => {
             const result: Option<Personenkontext<true>> = await sut.findByID(faker.string.uuid());
 
             expect(result).toBeNull();
-        });
-    });
-
-    describe('findExternalPkData', () => {
-        it('should find relevant external personenkontext data for this person', async () => {
-            const person: Person<true> = await createPerson();
-            const rolleA: Rolle<true> = await createRolle();
-            const rolleB: Rolle<true> = await createRolle();
-            const organisationA: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false),
-            );
-            const organisationB: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false),
-            );
-
-            await personenkontextRepoInternal.save(
-                createPersonenkontext(false, {
-                    personId: person.id,
-                    rolleId: rolleA.id,
-                    organisationId: organisationA.id,
-                }),
-            );
-            await personenkontextRepoInternal.save(
-                createPersonenkontext(false, {
-                    personId: person.id,
-                    rolleId: rolleB.id,
-                    organisationId: organisationA.id,
-                }),
-            );
-            await personenkontextRepoInternal.save(
-                createPersonenkontext(false, {
-                    personId: person.id,
-                    rolleId: rolleB.id,
-                    organisationId: organisationB.id,
-                }),
-            );
-
-            const result: ExternalPkData[] = await sut.findExternalPkData(person.id);
-            expect(result.length).toEqual(3);
-            expect(
-                result.findIndex(
-                    (expk: ExternalPkData) =>
-                        expk.rollenart === rolleA.rollenart && expk.kennung === organisationA.kennung,
-                ),
-            ).not.toEqual(-1);
-            expect(
-                result.findIndex(
-                    (expk: ExternalPkData) =>
-                        expk.rollenart === rolleB.rollenart && expk.kennung === organisationA.kennung,
-                ),
-            ).not.toEqual(-1);
-            expect(
-                result.findIndex(
-                    (expk: ExternalPkData) =>
-                        expk.rollenart === rolleB.rollenart && expk.kennung === organisationB.kennung,
-                ),
-            ).not.toEqual(-1);
-        });
-
-        // This extra test is for the line coverage of the mapping from RolleServiceProviderEntity to ServiceProviderEntity
-        it('should find relevant external personenkontext data including original and extra serviceProvider', async () => {
-            const person: Person<true> = await createPerson();
-            const organisationA: Organisation<true> = await organisationRepository.save(
-                DoFactory.createOrganisation(false),
-            );
-            const rolleA: Rolle<true> = await createRolle();
-
-            await personenkontextRepoInternal.save(
-                createPersonenkontext(false, {
-                    personId: person.id,
-                    rolleId: rolleA.id,
-                    organisationId: organisationA.id,
-                }),
-            );
-
-            const mockMerkmale: DeepMocked<Collection<ServiceProviderMerkmalEntity>> =
-                createMock<Collection<ServiceProviderMerkmalEntity>>(Collection);
-            mockMerkmale.getItems.mockReturnValue([]);
-            mockMerkmale.map.mockImplementation(
-                (callback: (item: ServiceProviderMerkmalEntity, index: number) => unknown) =>
-                    mockMerkmale.getItems().map(callback),
-            );
-
-            // Mock the ORM response for rolle.serviceProvider.getItems()
-            const mockServiceProvider: DeepMocked<ServiceProviderEntity> =
-                createMock<ServiceProviderEntity>(ServiceProviderEntity);
-            mockServiceProvider.name = 'Mocked Service Provider';
-            mockServiceProvider.vidisAngebotId = faker.string.uuid();
-            mockServiceProvider.merkmale = mockMerkmale;
-            mockServiceProvider.rollenartenWhitelist = createMock<Collection<ServiceProviderRollenartWhitelistEntity>>(
-                Collection<ServiceProviderRollenartWhitelistEntity>,
-            );
-            const mockRolleServiceProviderEntity: RolleServiceProviderEntity =
-                createMock<RolleServiceProviderEntity>(RolleServiceProviderEntity);
-            mockRolleServiceProviderEntity.serviceProvider = mockServiceProvider;
-
-            const findSpy: Mock = vi.spyOn(sut['em'], 'find').mockImplementation((entityClass: EntityName<object>) => {
-                if (entityClass === PersonenkontextEntity) {
-                    return Promise.resolve([
-                        {
-                            id: 'pk-123',
-                            rolleId: {
-                                unwrap: () => ({
-                                    rollenart: rolleA.rollenart,
-                                    serviceProvider: {
-                                        getItems: () => [mockRolleServiceProviderEntity],
-                                    },
-                                }),
-                            },
-                            organisationId: {
-                                unwrap: () => ({ kennung: organisationA.kennung }),
-                            },
-                        },
-                    ]);
-                }
-
-                return Promise.resolve([]);
-            });
-
-            const result: ExternalPkData[] = await sut.findExternalPkData(person.id);
-
-            expect(result.length).toEqual(1);
-            const pkData: ExternalPkData | undefined = result[0];
-            expect(pkData?.rollenart).toEqual(rolleA.rollenart);
-            expect(pkData?.kennung).toEqual(organisationA.kennung);
-
-            const spIds: string[] | undefined = pkData?.serviceProvider?.map((sp: ServiceProvider<true>) => sp.id);
-            expect(spIds).toContain(mockServiceProvider.id); // from mocked RolleServiceProviderEntity
-
-            findSpy.mockRestore();
         });
     });
 

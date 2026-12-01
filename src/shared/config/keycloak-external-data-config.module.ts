@@ -3,6 +3,7 @@ import { ConfigFactoryKeyHost, ConfigModule, ConfigType, registerAs } from '@nes
 
 import { loadKeycloakExternalDataAppConfigFiles } from './config.loader.js';
 import { DbConfig } from './db.config.js';
+import { HeaderApiKeyConfig } from './index.js';
 import { KeycloakExternalDataAppConfig } from './keycloak-external-data-app.config.js';
 import { LoggingConfig } from './logging.config.js';
 
@@ -33,7 +34,13 @@ const keycloakExternalDataConfig: NamespacedConfig<KeycloakExternalDataAppConfig
             useFactory: (config: ConfigType<typeof keycloakExternalDataConfig>): DbConfig => config.DB,
             inject: [keycloakExternalDataConfig.KEY],
         },
+        {
+            provide: HeaderApiKeyConfig,
+            useFactory: (config: ConfigType<typeof keycloakExternalDataConfig>): HeaderApiKeyConfig =>
+                config.HEADER_API_KEY,
+            inject: [keycloakExternalDataConfig.KEY],
+        },
     ],
-    exports: [KeycloakExternalDataAppConfig, LoggingConfig, DbConfig],
+    exports: [KeycloakExternalDataAppConfig, LoggingConfig, DbConfig, HeaderApiKeyConfig],
 })
 export class KeycloakExternalDataConfigModule {}
