@@ -51,7 +51,7 @@ export class PersonenkontextController {
         description: 'Replaces the assignment set and returns all assignments after the update.',
         type: PersonenkontexteUpdateResponse,
     })
-    public async bearbeitePersonenzuordnungen(
+    public async editPersonenzuordnungen(
         @Param() { personId }: DBiamFindPersonenkontexteByPersonIdParams,
         @Query() { personalnummer }: DbiamUpdatePersonenkontexteQueryParams,
         @Body() { lastModified, count, personenkontexte }: PersonenzuordnungenBearbeitenBodyParams,
@@ -76,7 +76,7 @@ export class PersonenkontextController {
         description: 'Adds assignments via the Landesbedienstete search flow and returns the resulting assignment set.',
         type: PersonenkontexteUpdateResponse,
     })
-    public async fuegeLandesbedienstetenzuordnungHinzu(
+    public async addLandesbedienstetenzuordnung(
         @Param() { personId }: DBiamFindPersonenkontexteByPersonIdParams,
         @Query() { personalnummer }: DbiamUpdatePersonenkontexteQueryParams,
         @Body() { lastModified, count, personenkontexte }: LandesbedienstetenzuordnungHinzufuegenBodyParams,
