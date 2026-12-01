@@ -199,7 +199,7 @@ describe('PersonenkontextController Integration Test', () => {
     }
 
     describe('POST /personenkontexte/person/:personId/landesbedienstetenzuordnungen', () => {
-        describe('when the target person is not eligible for Landesbedienstete assignment', () => {
+        describe('when the target person is not eligible for Landesbedienstete Zuordnung', () => {
             async function setup(): Promise<PersonenzuordnungenBearbeitenBodyParams> {
                 await createExistingZuordnung(null);
                 return {
@@ -246,7 +246,7 @@ describe('PersonenkontextController Integration Test', () => {
             });
         });
 
-        it('preserves existing assignments when adding a Zuordnung', async () => {
+        it('preserves existing Zuordnungen when adding a Zuordnung', async () => {
             await createExistingZuordnung();
             const response: Response = await request(app.getHttpServer() as App)
                 .post(landesbedienstetenzuordnungenUrl)
@@ -275,7 +275,7 @@ describe('PersonenkontextController Integration Test', () => {
             });
         });
 
-        it('rejects additions based on an outdated assignment count', async () => {
+        it('rejects additions based on an outdated Zuordnung count', async () => {
             await createExistingZuordnung();
             const response: Response = await request(app.getHttpServer() as App)
                 .post(landesbedienstetenzuordnungenUrl)
@@ -367,7 +367,7 @@ describe('PersonenkontextController Integration Test', () => {
         });
 
         describe('with an existing Zuordnung', () => {
-            it('replaces the full assignment set, including removal of the final assignment', async () => {
+            it('replaces the full Zuordnungen set, including removal of the final Zuordnung', async () => {
                 await createExistingZuordnung();
                 const response: Response = await request(app.getHttpServer() as App)
                     .put(url)
@@ -378,7 +378,7 @@ describe('PersonenkontextController Integration Test', () => {
                 expect(await app.get(DBiamPersonenkontextRepo).findByPerson(person.id)).toEqual([]);
             });
 
-            it('adds a regular assignment and saves the supplied personalnummer', async () => {
+            it('adds a regular Zuordnung and saves the supplied personalnummer', async () => {
                 await createExistingZuordnung();
                 const personalnummer: string = '7654321';
                 const response: Response = await request(app.getHttpServer() as App)

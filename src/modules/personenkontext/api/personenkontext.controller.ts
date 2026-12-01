@@ -33,10 +33,10 @@ import { PersonenkontexteUpdateResponse } from './response/personenkontexte-upda
 @ApiTags('personenkontext')
 @ApiBearerAuth()
 @ApiOAuth2(['openid'])
-@ApiUnauthorizedResponse({ description: 'Not authorized to modify assignments.' })
-@ApiForbiddenResponse({ description: 'Insufficient permission to modify assignments.' })
+@ApiUnauthorizedResponse({ description: 'Not authorized to modify Zuordnungen.' })
+@ApiForbiddenResponse({ description: 'Insufficient permission to modify Zuordnungen.' })
 @ApiBadRequestResponse({
-    description: 'Invalid request, outdated assignment snapshot, or unsatisfied assignment rules.',
+    description: 'Invalid request, outdated Zuordnungen snapshot, or unsatisfied Zuordnungen rules.',
     type: DbiamPersonenkontexteUpdateError,
 })
 @Controller({ path: 'personenkontexte' })
@@ -48,7 +48,7 @@ export class PersonenkontextController {
 
     @Put('person/:personId')
     @ApiOkResponse({
-        description: 'Replaces the assignment set and returns all assignments after the update.',
+        description: 'Replaces the Zuordnungen set and returns all Zuordnungen after the update.',
         type: PersonenkontexteUpdateResponse,
     })
     public async editPersonenzuordnungen(
@@ -73,7 +73,8 @@ export class PersonenkontextController {
 
     @Post('person/:personId/landesbedienstetenzuordnungen')
     @ApiCreatedResponse({
-        description: 'Adds assignments via the Landesbedienstete search flow and returns the resulting assignment set.',
+        description:
+            'Adds Zuordnungen via the Landesbedienstete search flow and returns the resulting Zuordnungen set.',
         type: PersonenkontexteUpdateResponse,
     })
     public async addLandesbedienstetenzuordnung(

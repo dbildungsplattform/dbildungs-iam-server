@@ -5,6 +5,6 @@ import { PersonenzuordnungenBearbeitenBodyParams } from './personenzuordnungen-b
 
 export class LandesbedienstetenzuordnungHinzufuegenBodyParams extends PersonenzuordnungenBearbeitenBodyParams {
     @ArrayNotEmpty()
-    @ApiProperty({ type: [PersonenzuordnungBodyParams], description: 'New assignments only.', minItems: 1 })
+    @ApiProperty({ type: [PersonenzuordnungBodyParams], description: 'New Zuordnungen only.', minItems: 1 })
     declare public readonly personenkontexte: PersonenzuordnungBodyParams[];
 }
