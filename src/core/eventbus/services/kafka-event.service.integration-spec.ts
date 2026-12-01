@@ -17,6 +17,8 @@ const KAFKA_PORT: number = 9093;
 const TOPIC_PREFIX: string = 'it.';
 const PROBE_USERNAME: string = 'probe';
 const WAIT_TIMEOUT: number = 30_000;
+// Smallest session timeout the broker accepts
+const SESSION_TIMEOUT: number = 6000;
 
 describe('KafkaEventService with a running Kafka broker', () => {
     let container: StartedKafkaContainer;
@@ -36,8 +38,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
         const kafkaConfig: KafkaConfig = {
             BROKER: bootstrapServers,
             GROUP_ID: groupId,
-            // Smallest session timeout the broker accepts
-            SESSION_TIMEOUT: 6000,
+            SESSION_TIMEOUT,
             HEARTBEAT_INTERVAL: 1000,
             TOPIC_PREFIX,
             USER_TOPIC: 'user-topic',
@@ -75,6 +76,17 @@ describe('KafkaEventService with a running Kafka broker', () => {
         return offsets.reduce(
             (sum: number, { high, low }: { high: string; low: string }) => sum + Number(high) - Number(low),
             0,
+        );
+    }
+
+    // A new consumer group starts at the end of the topic, so probes are published until the consumer is assigned
+    async function publishProbesUntilConsumed(service: KafkaEventService, isConsumed: () => boolean): Promise<void> {
+        await vi.waitFor(
+            async () => {
+                await service.publish(new KafkaPersonDeletedEvent(randomUUID(), PROBE_USERNAME));
+                expect(isConsumed()).toBe(true);
+            },
+            { timeout: WAIT_TIMEOUT, interval: 500 },
         );
     }
 
@@ -117,14 +129,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
             );
             await firstService.onModuleInit();
 
-            // A new consumer group starts at the end of the topic, so probes are published until the consumer is assigned
-            await vi.waitFor(
-                async () => {
-                    await firstService.publish(new KafkaPersonDeletedEvent(randomUUID(), PROBE_USERNAME));
-                    expect(consumerReady).toBe(true);
-                },
-                { timeout: WAIT_TIMEOUT, interval: 500 },
-            );
+            await publishProbesUntilConsumed(firstService, () => consumerReady);
 
             await firstService.publish(interruptedEvent);
             await vi.waitFor(() => expect(interruptedHandlerStarted).toBe(true), { timeout: WAIT_TIMEOUT });
@@ -153,6 +158,60 @@ describe('KafkaEventService with a running Kafka broker', () => {
         });
 
         it('should not publish the interrupted message to the DLQ', async () => {
+            await expect(countMessages(userDlqTopic)).resolves.toBe(0);
+        });
+    });
+
+    describe('when a handler runs longer than the session timeout', () => {
+        const slowDuration: number = SESSION_TIMEOUT + 3000;
+        const processedUsernames: string[] = [];
+        let slowHandlerDuration: number;
+        let service: KafkaEventService;
+
+        beforeAll(async () => {
+            groupId = `group-${randomUUID()}`;
+            service = createService();
+            let consumerReady: boolean = false;
+            let slowHandlerStarted: number | undefined;
+
+            service.subscribe(KafkaPersonDeletedEvent, async (event: KafkaPersonDeletedEvent) => {
+                if (event.username === PROBE_USERNAME) {
+                    consumerReady = true;
+                    return;
+                }
+                if (event.username === 'slow') {
+                    slowHandlerStarted = Date.now();
+                    await new Promise((resolve: (value: unknown) => void) => {
+                        setTimeout(resolve, slowDuration);
+                    });
+                    slowHandlerDuration = Date.now() - slowHandlerStarted;
+                }
+                processedUsernames.push(event.username);
+            });
+            await service.onModuleInit();
+            await publishProbesUntilConsumed(service, () => consumerReady);
+
+            await service.publish(new KafkaPersonDeletedEvent(randomUUID(), 'slow'));
+            await vi.waitFor(() => expect(processedUsernames).toContain('slow'), { timeout: WAIT_TIMEOUT });
+
+            await service.publish(new KafkaPersonDeletedEvent(randomUUID(), 'next'));
+            await vi.waitFor(() => expect(processedUsernames).toContain('next'), { timeout: WAIT_TIMEOUT });
+        }, DEFAULT_TIMEOUT_FOR_TESTCONTAINERS * 3);
+
+        afterAll(async () => {
+            await service.onModuleDestroy();
+        });
+
+        it('should run the handler beyond the session timeout', () => {
+            expect(slowHandlerDuration).toBeGreaterThan(SESSION_TIMEOUT);
+        });
+
+        it('should consume the next message without replaying the slow one', () => {
+            // A lost consumer assignment would redeliver the slow message before the next one
+            expect(processedUsernames).toEqual(['slow', 'next']);
+        });
+
+        it('should not publish the slow message to the DLQ', async () => {
             await expect(countMessages(userDlqTopic)).resolves.toBe(0);
         });
     });
