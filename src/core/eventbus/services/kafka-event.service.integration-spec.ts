@@ -30,7 +30,9 @@ function createKafka(bootstrapServers: string): Kafka {
 
 function createService(bootstrapServers: string, groupId: string): KafkaEventService {
     if (SESSION_TIMEOUT < 6000) {
-        throw new Error('kafka refuses Session Timeouts below 6000, which makes the tests fail with a bad error message.')
+        throw new Error(
+            'kafka refuses Session Timeouts below 6000, which makes the tests fail with a bad error message.',
+        );
     }
 
     const kafkaConfig: KafkaConfig = {
@@ -68,15 +70,15 @@ async function createTopics(bootstrapServers: string): Promise<void> {
 }
 
 // A new consumer group starts at the end of the topic, so probes are published until the consumer is assigned
-    async function publishProbesUntilConsumed(service: KafkaEventService, isConsumed: () => boolean): Promise<void> {
-        await vi.waitFor(
-            async () => {
-                await service.publish(new KafkaPersonDeletedEvent(randomUUID(), PROBE_USERNAME));
-                expect(isConsumed()).toBe(true);
-            },
-            { timeout: WAIT_TIMEOUT, interval: 500 },
-        );
-    }
+async function publishProbesUntilConsumed(service: KafkaEventService, isConsumed: () => boolean): Promise<void> {
+    await vi.waitFor(
+        async () => {
+            await service.publish(new KafkaPersonDeletedEvent(randomUUID(), PROBE_USERNAME));
+            expect(isConsumed()).toBe(true);
+        },
+        { timeout: WAIT_TIMEOUT, interval: 500 },
+    );
+}
 
 describe('KafkaEventService with a running Kafka broker', () => {
     let container: StartedKafkaContainer;
