@@ -345,7 +345,7 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
             };
 
             const keepAlive = (): void => {
-                if (!controller.signal.aborted) {
+                if (this.runningHandlers.has(handlerToken) && !controller.signal.aborted) {
                     this.logger.info(`${description} is still running and called keepAlive, resetting timeout`);
                     startTimeout();
                 }

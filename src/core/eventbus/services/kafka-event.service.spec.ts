@@ -829,6 +829,23 @@ describe('KafkaEventService', () => {
             expect(logger.crit).toHaveBeenCalledTimes(1);
         });
 
+        it('should ignore keepAlive calls after the handler completed', async () => {
+            let keepAliveFn: (() => void) | undefined;
+            const handler: Mock = vi.fn((_event: BaseEvent, keepAlive: () => void) => {
+                keepAliveFn = keepAlive;
+                return Promise.resolve({ ok: true, value: null });
+            });
+
+            const result: Result<unknown, Error> = await sut.runHandler(handler, event);
+            keepAliveFn?.();
+            await vi.advanceTimersByTimeAsync(300000);
+
+            expect(result).toEqual({ ok: true, value: null });
+            expect(logger.info).not.toHaveBeenCalledWith(expect.stringContaining('called keepAlive'));
+            expect(logger.error).not.toHaveBeenCalled();
+            expect(logger.crit).not.toHaveBeenCalled();
+        });
+
         it('should return a failure with an EventHandlerFailedError if the handler throws a non-error', async () => {
             const handler: Mock = vi.fn().mockRejectedValue('not an error');
 
