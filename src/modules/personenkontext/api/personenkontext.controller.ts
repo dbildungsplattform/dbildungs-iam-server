@@ -30,7 +30,7 @@ import { PersonenkontexteUpdateResponse } from './response/personenkontexte-upda
 
 @UseFilters(new PersonenkontextExceptionFilter(), new PersonenkontexteUpdateExceptionFilter())
 @UseGuards(StepUpGuard)
-@ApiTags('personenkontext')
+@ApiTags('personen')
 @ApiBearerAuth()
 @ApiOAuth2(['openid'])
 @ApiUnauthorizedResponse({ description: 'Not authorized to modify Zuordnungen.' })
@@ -39,14 +39,14 @@ import { PersonenkontexteUpdateResponse } from './response/personenkontexte-upda
     description: 'Invalid request, outdated Zuordnungen snapshot, or unsatisfied Zuordnungen rules.',
     type: DbiamPersonenkontexteUpdateError,
 })
-@Controller({ path: 'personenkontexte' })
+@Controller({ path: 'personen' })
 export class PersonenkontextController {
     public constructor(
         private readonly personenkontextFactory: DbiamPersonenkontextFactory,
         private readonly landesbediensteteKontextWorkflowService: LandesbediensteteKontextWorkflowService,
     ) {}
 
-    @Put('person/:personId')
+    @Put(':personId/personenkontexte')
     @ApiOkResponse({
         description: 'Replaces the Zuordnungen set and returns all Zuordnungen after the update.',
         type: PersonenkontexteUpdateResponse,
@@ -71,7 +71,7 @@ export class PersonenkontextController {
         return this.toResponse(result);
     }
 
-    @Post('person/:personId/landesbedienstetenzuordnungen')
+    @Post(':personId/landesbedienstetenzuordnungen')
     @ApiCreatedResponse({
         description:
             'Adds Zuordnungen via the Landesbedienstete search flow and returns the resulting Zuordnungen set.',

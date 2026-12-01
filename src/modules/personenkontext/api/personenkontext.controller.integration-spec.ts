@@ -144,6 +144,10 @@ describe('PersonenkontextController Integration Test', () => {
     let url: string;
     let landesbedienstetenzuordnungenUrl: string;
 
+    function personenkontexteUrl(personId: Person<true>['id']): string {
+        return `/personen/${personId}/personenkontexte`;
+    }
+
     async function createExistingZuordnung(personalnummer: string | null = '1234567'): Promise<void> {
         person = await createPerson(personalnummer ?? undefined);
         const organisation: Organisation<true> = await organisationRepo.save(
@@ -167,8 +171,8 @@ describe('PersonenkontextController Integration Test', () => {
                 befristung: undefined,
             }),
         );
-        url = `/personenkontexte/person/${person.id}`;
-        landesbedienstetenzuordnungenUrl = `${url}/landesbedienstetenzuordnungen`;
+        url = personenkontexteUrl(person.id);
+        landesbedienstetenzuordnungenUrl = `/personen/${person.id}/landesbedienstetenzuordnungen`;
     }
 
     async function expectRejectedWithoutChanges(updateRequest: SupertestRequest): Promise<void> {
@@ -198,7 +202,7 @@ describe('PersonenkontextController Integration Test', () => {
         expect((await personRepo.findById(person.id))?.personalnummer).toBe(person.personalnummer);
     }
 
-    describe('POST /personenkontexte/person/:personId/landesbedienstetenzuordnungen', () => {
+    describe('POST /personen/:personId/landesbedienstetenzuordnungen', () => {
         describe('when the target person is not eligible for Landesbedienstete Zuordnung', () => {
             async function setup(): Promise<PersonenzuordnungenBearbeitenBodyParams> {
                 await createExistingZuordnung(null);
@@ -313,7 +317,7 @@ describe('PersonenkontextController Integration Test', () => {
         });
     });
 
-    describe('PUT /personenkontexte/person/:personId', () => {
+    describe('PUT /personen/:personId/personenkontexte', () => {
         describe('when the caller cannot modify the target person', () => {
             async function setup(): Promise<PersonenzuordnungenBearbeitenBodyParams> {
                 await createExistingZuordnung();
@@ -491,7 +495,7 @@ describe('PersonenkontextController Integration Test', () => {
                     );
 
                     const response: Response = await request(app.getHttpServer() as App)
-                        .put(`/personenkontexte/person/${person.id}`)
+                        .put(personenkontexteUrl(person.id))
                         .send(body);
 
                     expect(response.status).toBe(allowed ? 200 : 404);
@@ -538,7 +542,7 @@ describe('PersonenkontextController Integration Test', () => {
                 };
 
                 const response: Response = await request(app.getHttpServer() as App)
-                    .put(`/personenkontexte/person/${person.id}`)
+                    .put(personenkontexteUrl(person.id))
                     .send(updatePKsRequest);
 
                 expect(response.status).toBe(400);
@@ -596,7 +600,7 @@ describe('PersonenkontextController Integration Test', () => {
                 personPermissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
 
                 const response: Response = await request(app.getHttpServer() as App)
-                    .put(`/personenkontexte/person/${schueler.id}`)
+                    .put(personenkontexteUrl(schueler.id))
                     .send(updatePKsRequest);
 
                 expect(response.status).toBe(400);
@@ -644,7 +648,7 @@ describe('PersonenkontextController Integration Test', () => {
                 personPermissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
 
                 const response: Response = await request(app.getHttpServer() as App)
-                    .put(`/personenkontexte/person/${person.id}`)
+                    .put(personenkontexteUrl(person.id))
                     .query({ personalnummer })
                     .send(updatePKsRequest);
 
