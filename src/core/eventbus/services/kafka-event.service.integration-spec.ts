@@ -17,69 +17,57 @@ const KAFKA_PORT: number = 9093;
 const TOPIC_PREFIX: string = 'it.';
 const PROBE_USERNAME: string = 'probe';
 const WAIT_TIMEOUT: number = 30_000;
-// Smallest session timeout the broker accepts
 const SESSION_TIMEOUT: number = 6000;
 
-describe('KafkaEventService with a running Kafka broker', () => {
-    let container: StartedKafkaContainer;
-    let bootstrapServers: string;
-    let groupId: string;
+const USER_DLQ_TOPIC: string = TOPIC_PREFIX + KafkaEventMapping['user.deleted'].topicDlq;
 
-    const userDlqTopic: string = TOPIC_PREFIX + KafkaEventMapping['user.deleted'].topicDlq;
+function createKafka(bootstrapServers: string): Kafka {
+    return new KafkaJS.Kafka({
+        'bootstrap.servers': bootstrapServers,
+        kafkaJS: { brokers: [], logLevel: KafkaJS.logLevel.NOTHING },
+    });
+}
 
-    function createKafka(): Kafka {
-        return new KafkaJS.Kafka({
-            'bootstrap.servers': bootstrapServers,
-            kafkaJS: { brokers: [], logLevel: KafkaJS.logLevel.NOTHING },
-        });
+function createService(bootstrapServers: string, groupId: string): KafkaEventService {
+    if (SESSION_TIMEOUT < 6000) {
+        throw new Error('kafka refuses Session Timeouts below 6000, which makes the tests fail with a bad error message.')
     }
 
-    function createService(): KafkaEventService {
-        const kafkaConfig: KafkaConfig = {
-            BROKER: bootstrapServers,
-            GROUP_ID: groupId,
-            SESSION_TIMEOUT,
-            HEARTBEAT_INTERVAL: 1000,
-            TOPIC_PREFIX,
-            USER_TOPIC: 'user-topic',
-            USER_DLQ_TOPIC: 'user-dlq-topic',
-            ENABLED: true,
-            SSL_ENABLED: false,
-            SSL_CA_PATH: undefined,
-            SSL_CERT_PATH: undefined,
-            SSL_KEY_PATH: undefined,
-        };
+    const kafkaConfig: KafkaConfig = {
+        BROKER: bootstrapServers,
+        GROUP_ID: groupId,
+        SESSION_TIMEOUT,
+        HEARTBEAT_INTERVAL: 1000,
+        TOPIC_PREFIX,
+        USER_TOPIC: 'user-topic',
+        USER_DLQ_TOPIC: 'user-dlq-topic',
+        ENABLED: true,
+        SSL_ENABLED: false,
+        SSL_CA_PATH: undefined,
+        SSL_CERT_PATH: undefined,
+        SSL_KEY_PATH: undefined,
+    };
 
-        return new KafkaEventService(createMock(ClassLogger), createKafka(), new ConfigService({ KAFKA: kafkaConfig }));
-    }
+    return new KafkaEventService(
+        createMock(ClassLogger),
+        createKafka(bootstrapServers),
+        new ConfigService({ KAFKA: kafkaConfig }),
+    );
+}
 
-    async function createTopics(): Promise<void> {
-        const admin: KafkaJS.Admin = createKafka().admin();
-        await admin.connect();
-        const topics: string[] = Object.values(KafkaEventMapping).flatMap(
-            ({ topic, topicDlq }: { topic: string; topicDlq: string }) => [
-                TOPIC_PREFIX + topic,
-                TOPIC_PREFIX + topicDlq,
-            ],
-        );
-        await admin.createTopics({
-            topics: [...new Set(topics)].map((topic: string) => ({ topic, numPartitions: 1 })),
-        });
-        await admin.disconnect();
-    }
+async function createTopics(bootstrapServers: string): Promise<void> {
+    const admin: KafkaJS.Admin = createKafka(bootstrapServers).admin();
+    await admin.connect();
+    const topics: string[] = Object.values(KafkaEventMapping).flatMap(
+        ({ topic, topicDlq }: { topic: string; topicDlq: string }) => [TOPIC_PREFIX + topic, TOPIC_PREFIX + topicDlq],
+    );
+    await admin.createTopics({
+        topics: [...new Set(topics)].map((topic: string) => ({ topic, numPartitions: 1 })),
+    });
+    await admin.disconnect();
+}
 
-    async function countMessages(topic: string): Promise<number> {
-        const admin: KafkaJS.Admin = createKafka().admin();
-        await admin.connect();
-        const offsets: Awaited<ReturnType<KafkaJS.Admin['fetchTopicOffsets']>> = await admin.fetchTopicOffsets(topic);
-        await admin.disconnect();
-        return offsets.reduce(
-            (sum: number, { high, low }: { high: string; low: string }) => sum + Number(high) - Number(low),
-            0,
-        );
-    }
-
-    // A new consumer group starts at the end of the topic, so probes are published until the consumer is assigned
+// A new consumer group starts at the end of the topic, so probes are published until the consumer is assigned
     async function publishProbesUntilConsumed(service: KafkaEventService, isConsumed: () => boolean): Promise<void> {
         await vi.waitFor(
             async () => {
@@ -90,10 +78,26 @@ describe('KafkaEventService with a running Kafka broker', () => {
         );
     }
 
+describe('KafkaEventService with a running Kafka broker', () => {
+    let container: StartedKafkaContainer;
+    let bootstrapServers: string;
+    let groupId: string;
+
+    async function countMessages(topic: string): Promise<number> {
+        const admin: KafkaJS.Admin = createKafka(bootstrapServers).admin();
+        await admin.connect();
+        const offsets: Awaited<ReturnType<KafkaJS.Admin['fetchTopicOffsets']>> = await admin.fetchTopicOffsets(topic);
+        await admin.disconnect();
+        return offsets.reduce(
+            (sum: number, { high, low }: { high: string; low: string }) => sum + Number(high) - Number(low),
+            0,
+        );
+    }
+
     beforeAll(async () => {
         container = await new KafkaContainer('confluentinc/cp-kafka:8.0.0').withKraft().start();
         bootstrapServers = `${container.getHost()}:${container.getMappedPort(KAFKA_PORT)}`;
-        await createTopics();
+        await createTopics(bootstrapServers);
     }, DEFAULT_TIMEOUT_FOR_TESTCONTAINERS * 5);
 
     afterAll(async () => {
@@ -110,7 +114,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
             groupId = `group-${randomUUID()}`;
             redeliveredEventIds = [];
 
-            const firstService: KafkaEventService = createService();
+            const firstService: KafkaEventService = createService(bootstrapServers, groupId);
             let consumerReady: boolean = false;
             let interruptedHandlerStarted: boolean = false;
 
@@ -136,7 +140,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
 
             await firstService.onModuleDestroy();
 
-            restartedService = createService();
+            restartedService = createService(bootstrapServers, groupId);
             restartedService.subscribe(KafkaPersonDeletedEvent, (event: KafkaPersonDeletedEvent) => {
                 redeliveredEventIds.push(event.eventID);
                 redeliveredUsernames.push(event.username);
@@ -158,7 +162,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
         });
 
         it('should not publish the interrupted message to the DLQ', async () => {
-            await expect(countMessages(userDlqTopic)).resolves.toBe(0);
+            await expect(countMessages(USER_DLQ_TOPIC)).resolves.toBe(0);
         });
     });
 
@@ -170,7 +174,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
 
         beforeAll(async () => {
             groupId = `group-${randomUUID()}`;
-            service = createService();
+            service = createService(bootstrapServers, groupId);
             let consumerReady: boolean = false;
             let slowHandlerStarted: number | undefined;
 
@@ -212,7 +216,7 @@ describe('KafkaEventService with a running Kafka broker', () => {
         });
 
         it('should not publish the slow message to the DLQ', async () => {
-            await expect(countMessages(userDlqTopic)).resolves.toBe(0);
+            await expect(countMessages(USER_DLQ_TOPIC)).resolves.toBe(0);
         });
     });
 });
