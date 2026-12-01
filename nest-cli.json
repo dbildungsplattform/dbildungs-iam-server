@@ -45,6 +45,15 @@
             "compilerOptions": {
                 "tsConfigPath": "tsconfig.build.json"
             }
+        },
+        "keycloak-external-data": {
+            "type": "application",
+            "root": "src/keycloak-external-data",
+            "entryFile": "src/keycloak-external-data/main",
+            "sourceRoot": "src/keycloak-external-data",
+            "compilerOptions": {
+                "tsConfigPath": "tsconfig.build.json"
+            }
         }
     }
 }

@@ -10,12 +10,12 @@ import { PersonID, RolleID } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
 import { Person } from '../../person/domain/person.js';
-import { PersonRepository } from '../../person/persistence/person.repository.js';
+import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
 import {
-    DBiamPersonenkontextRepo,
-    ErweiterterServiceProviderForPK,
+    ErweiterterServiceProviderForPkId,
     ExternalPkData,
-} from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+    PersonenkontextExternalDataRepo,
+} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { ServiceProvider } from '../../service-provider/domain/service-provider.js';
 
@@ -49,8 +49,8 @@ export type UserExternalData = OptionalEmailData & {
 @Injectable()
 export class UserExternaldataService {
     public constructor(
-        private readonly personenkontextRepo: DBiamPersonenkontextRepo,
-        private readonly personRepository: PersonRepository,
+        private readonly personenkontextRepo: PersonenkontextExternalDataRepo,
+        private readonly personRepository: PersonExternalDataRepo,
         private readonly emailResolverService: EmailResolverService,
     ) {}
 
@@ -109,12 +109,11 @@ export class UserExternaldataService {
         personId: PersonID,
         keycloakClientId: string,
     ): Promise<PermittedPersonenkontext[]> {
-        const [externalPkData, erweiterteSP]: [ExternalPkData[], ErweiterterServiceProviderForPK[]] = await Promise.all(
-            [
+        const [externalPkData, erweiterteSP]: [ExternalPkData[], ErweiterterServiceProviderForPkId[]] =
+            await Promise.all([
                 this.personenkontextRepo.findExternalPkData(personId),
-                this.personenkontextRepo.findErweiterteSPByPersonId(personId),
-            ],
-        );
+                this.personenkontextRepo.findErweiterteServiceProviderByPersonId(personId),
+            ]);
 
         const erweiterungenByPkId: Map<string, ServiceProvider<true>[]> = this.groupErweiterteSPByPkId(erweiterteSP);
 
@@ -219,14 +218,13 @@ export class UserExternaldataService {
     }
 
     private groupErweiterteSPByPkId(
-        erweiterteSP: ErweiterterServiceProviderForPK[],
+        erweiterteSP: ErweiterterServiceProviderForPkId[],
     ): Map<string, ServiceProvider<true>[]> {
         const erweiterungenByPkId: Map<string, ServiceProvider<true>[]> = new Map();
         for (const erweiterung of erweiterteSP) {
-            const serviceProviders: ServiceProvider<true>[] =
-                erweiterungenByPkId.get(erweiterung.personenkontext.id) ?? [];
+            const serviceProviders: ServiceProvider<true>[] = erweiterungenByPkId.get(erweiterung.pkId) ?? [];
             serviceProviders.push(erweiterung.serviceProvider);
-            erweiterungenByPkId.set(erweiterung.personenkontext.id, serviceProviders);
+            erweiterungenByPkId.set(erweiterung.pkId, serviceProviders);
         }
 
         return erweiterungenByPkId;

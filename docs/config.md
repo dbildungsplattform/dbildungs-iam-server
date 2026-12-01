@@ -26,6 +26,18 @@ Please always **remember** that anything that can be overridden in the environme
 
 The environment variables can be found in [src/shared/config/config.env.ts](../src/shared/config/config.env.ts)
 
+### Keycloak external-data microservice
+
+Start the service with `npx nest start keycloak-external-data`.
+It only needs `config/keycloak-external-data-config.json` and the optional
+`config/keycloak-external-data-secrets.json`; Instead of the backend modules it uses
+slim, read-only repositories (`PersonExternalDataRepo`,
+`PersonenkontextExternalDataRepo`) and provides `EmailResolverService` directly.
+
+The microservice settings (`HOST`, `DB`, `REDIS`, `LOGGING`, `HEADER_API_KEY`,
+`EMAIL_MICROSERVICE`) are also exposed unnamespaced through the global
+`ConfigService`, which `EmailResolverService` and the Redis health indicator read.
+
 ### Secrets Configuration
 
 Secrets are provided inside the application in the same way as the static configuration.
@@ -66,8 +78,8 @@ Some environment variables will be loaded from kubernetes secrets, that are fill
 
 The template files for this are
 
-- [charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl)
-- [charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl)
+- [charts/dbildungs-iam-server/templates/\_dbildungs-iam-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl)
+- [charts/dbildungs-iam-server/templates/\_dbildungs-iam-email-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl)
 
 ## Developer Guide
 
@@ -106,6 +118,7 @@ The template files for this are
         }
     }
     ```
+
 </details>
 
 ### Injectable Config
@@ -145,37 +158,37 @@ class MyClass {
 ![Configuration Composition Structure](./img/config-structure.svg)
 
 - **General**
-  - The configuration is loaded and validated on application startup
-    - The validation uses decorators from the `class-validator` package
-    - If the configuration is not valid, the application will stop with an error
-    - The parsing from the environment and json is type safe
+    - The configuration is loaded and validated on application startup
+        - The validation uses decorators from the `class-validator` package
+        - If the configuration is not valid, the application will stop with an error
+        - The parsing from the environment and json is type safe
 - **ServerConfig**
-  - Is the top level configuration type of JsonConfig
-  - Should be used as the generic parameter e.g. `ConfigService<ServerConfig, true>`
+    - Is the top level configuration type of JsonConfig
+    - Should be used as the generic parameter e.g. `ConfigService<ServerConfig, true>`
 - **JsonConfig**
-  - Is loaded form an environment specific json file
-  - Json files can be found in the `config` folder in the repository root
+    - Is loaded form an environment specific json file
+    - Json files can be found in the `config` folder in the repository root
 
 ## How to expand the configuration?
 
 - Where to put the new config value?
-  - If it's something like a feature flag, then put it into the `JsonConfig`
-    - Annotate the new property with the desired decorators
+    - If it's something like a feature flag, then put it into the `JsonConfig`
+        - Annotate the new property with the desired decorators
 - Do I want to expand an existing config class like `DbConfig`? If yes, then do the following steps:
-  - Put the new configuration value in the desired class
-  - Annotate the new property with the desired decorators
+    - Put the new configuration value in the desired class
+    - Annotate the new property with the desired decorators
 - I want to add configuration for a new feature
-  - Use the `DbConfig` as reference
-    - [ ] Create a new class in the `src/shared/config` folder
-    - [ ] Annotate the properties with the desired decorators
-    - [ ] Add your config to the `JsonConfig` class with the required decorators
-    - [ ] Add your config class to the `src/shared/config/index.ts` file
-    - [ ] Add default values to the environment specific json files
+    - Use the `DbConfig` as reference
+        - [ ] Create a new class in the `src/shared/config` folder
+        - [ ] Annotate the properties with the desired decorators
+        - [ ] Add your config to the `JsonConfig` class with the required decorators
+        - [ ] Add your config class to the `src/shared/config/index.ts` file
+        - [ ] Add default values to the environment specific json files
 - If the new value needs to be configurable on deployment, consider expanding config.env.ts with read logic for environment variables and set those
-in the helm chart
+  in the helm chart
 - Make sure to update both the local `*-config.json` as well as the one in the `charts/dbildungs-iam-server/config/` folder.
 
 ### Adding Secrets
 
 - If you want to add new secrets, you need to edit the helm templates accordingly (compare with existing secrets)
-- Make sure the value exists in 1Password for *EVERY* stage (ask others if you don't have access to all stages)
+- Make sure the value exists in 1Password for _EVERY_ stage (ask others if you don't have access to all stages)

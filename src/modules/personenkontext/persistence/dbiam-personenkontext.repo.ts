@@ -1,4 +1,4 @@
-import { Cursor, FilterQuery, Loaded, QueryOrder, raw, sql } from '@mikro-orm/core';
+import { Cursor, FilterQuery, QueryOrder, raw, sql } from '@mikro-orm/core';
 import { EntityManager } from '@mikro-orm/postgresql';
 import { Injectable } from '@nestjs/common';
 
@@ -19,10 +19,8 @@ import { Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationEntity } from '../../organisation/persistence/organisation.entity.js';
 import { ITSLEARNING_ORGANISATION_SUBTREE_SQL } from '../../organisation/persistence/itslearning-organisation-subtree.js';
 import { EntityAggregateMapper } from '../../person/mapper/entity-aggregate.mapper.js';
-import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { Rolle } from '../../rolle/domain/rolle.js';
 import { RollenSystemRecht } from '../../rolle/domain/systemrecht.js';
-import { RolleServiceProviderEntity } from '../../rolle/entity/rolle-service-provider.entity.js';
 import { RolleEntity } from '../../rolle/entity/rolle.entity.js';
 import { ServiceProviderSystem } from '../../service-provider/domain/service-provider.enum.js';
 import { ServiceProvider } from '../../service-provider/domain/service-provider.js';
@@ -31,6 +29,10 @@ import { ServiceProviderEntity } from '../../service-provider/repo/service-provi
 import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { PersonenkontextFactory } from '../domain/personenkontext.factory.js';
 import { Personenkontext } from '../domain/personenkontext.js';
+import {
+    ERWEITERTE_SERVICE_PROVIDER_BY_PERSON_SQL,
+    ErweiterterServiceProviderRow,
+} from './erweiterte-service-provider-by-person.sql.js';
 import { PersonenkontextErweitertVirtualEntity } from './personenkontext-erweitert.virtual.entity.js';
 import { PersonenkontextEntity } from './personenkontext.entity.js';
 import { PersonenkontextScope } from './personenkontext.scope.js';
@@ -42,31 +44,11 @@ export type ErweiterterServiceProviderForPK = {
     serviceProvider: ServiceProvider<true>;
 };
 
-type ErweiterterServiceProviderForPKEntity = {
-    personenkontext_id: string;
-    service_provider_id: string;
-};
-
-export type ExternalPkData = {
-    pkId: string;
-    rolleId: RolleID;
-    rollenart: RollenArt;
-    kennung?: string;
-    serviceProvider?: ServiceProvider<true>[];
-};
-
 export type KontextWithOrgaAndRolle = {
     personenkontext: Personenkontext<true>;
     organisation: Organisation<true>;
     rolle: Rolle<true>;
 };
-
-type ExternalPkDataLoaded = Loaded<
-    PersonenkontextEntity,
-    'organisationId' | 'rolleId.serviceProvider.serviceProvider',
-    'organisationId.kennung' | 'rolleId.rollenart' | 'rolleId.serviceProvider',
-    never
->;
 
 function mapEntityToAggregate(
     entity: PersonenkontextEntity,
@@ -447,39 +429,6 @@ export class DBiamPersonenkontextRepo {
         return null;
     }
 
-    public async findExternalPkData(personId: PersonID): Promise<ExternalPkData[]> {
-        const personenkontextEntities: ExternalPkDataLoaded[] = await this.em.find(
-            PersonenkontextEntity,
-            { personId },
-            {
-                populate: [
-                    'rolleId.serviceProvider.serviceProvider',
-                    'rolleId.serviceProvider.serviceProvider.merkmale',
-                    'rolleId.serviceProvider.serviceProvider.rollenartenWhitelist',
-                    'organisationId',
-                ],
-                exclude: [
-                    'rolleId.serviceProvider.serviceProvider.logo',
-                    'rolleId.serviceProvider.serviceProvider.logoMimeType',
-                ],
-            },
-        );
-        return personenkontextEntities.map((pk: ExternalPkDataLoaded) => {
-            const serviceProviders: ServiceProviderEntity[] = pk.rolleId
-                .unwrap()
-                .serviceProvider.getItems()
-                .map((rsp: RolleServiceProviderEntity) => rsp.serviceProvider);
-
-            return {
-                pkId: pk.id,
-                rolleId: pk.rolleId.unwrap().id,
-                rollenart: pk.rolleId.unwrap().rollenart,
-                kennung: pk.organisationId.unwrap().kennung,
-                serviceProvider: serviceProviders.map((sp: ServiceProviderEntity) => mapSPEntityToAggregate(sp)),
-            };
-        });
-    }
-
     public async hasSystemrechtAtOrganisation(
         personId: PersonID,
         organisationId: OrganisationID,
@@ -614,42 +563,12 @@ export class DBiamPersonenkontextRepo {
     }
 
     public async findErweiterteSPByPersonId(personId: PersonID): Promise<ErweiterterServiceProviderForPK[]> {
-        const query: string = `
-            WITH RECURSIVE
-            expanded_rollenerweiterung AS (
-                SELECT
-                    re.rolle_id,
-                    re.organisation_id,
-                    re.service_provider_id
-                FROM
-                    public.rollenerweiterung re
-                UNION ALL
-                SELECT
-                    exp.rolle_id,
-                    o.id,
-                    exp.service_provider_id
-                FROM
-                    expanded_rollenerweiterung exp
-                    INNER JOIN public.organisation o ON o.administriert_von = exp.organisation_id
-            )
-        SELECT
-            pk.id as personenkontext_id,
-            ere.service_provider_id as service_provider_id
-        FROM
-            public.personenkontext pk
-        INNER JOIN
-            expanded_rollenerweiterung ere ON (pk.organisation_id = ere.organisation_id AND pk.rolle_id = ere.rolle_id)
-        WHERE pk.person_id = ?
-        `;
+        const rows: ErweiterterServiceProviderRow[] = await this.em.execute(ERWEITERTE_SERVICE_PROVIDER_BY_PERSON_SQL, [
+            personId,
+        ]);
 
-        const rows: ErweiterterServiceProviderForPKEntity[] = await this.em.execute(query, [personId]);
-
-        const pkIds: string[] = [
-            ...new Set(rows.map((r: ErweiterterServiceProviderForPKEntity) => r.personenkontext_id)),
-        ];
-        const spIds: string[] = [
-            ...new Set(rows.map((r: ErweiterterServiceProviderForPKEntity) => r.service_provider_id)),
-        ];
+        const pkIds: string[] = [...new Set(rows.map((r: ErweiterterServiceProviderRow) => r.personenkontext_id))];
+        const spIds: string[] = [...new Set(rows.map((r: ErweiterterServiceProviderRow) => r.service_provider_id))];
 
         const [pks, sps]: [PersonenkontextEntity[], ServiceProviderEntity[]] = await Promise.all([
             this.em.find(PersonenkontextEntity, { id: { $in: pkIds } }),
@@ -669,7 +588,7 @@ export class DBiamPersonenkontextRepo {
 
         //The case that pk or sp doesnt exist in pkByUd or spById is not be possible since the query returns only existing pk and sp ids.
         //A type assertion on .get is used to avoid returning errors and handling them, even though such errors can never actually occur.
-        const result: ErweiterterServiceProviderForPK[] = rows.map((r: ErweiterterServiceProviderForPKEntity) => {
+        const result: ErweiterterServiceProviderForPK[] = rows.map((r: ErweiterterServiceProviderRow) => {
             const personenkontext: PersonenkontextEntity = pkById.get(r.personenkontext_id)!;
             const serviceProvider: ServiceProviderEntity = spById.get(r.service_provider_id)!;
 

@@ -15,11 +15,11 @@ import { Err, Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
 import { EmailAddressNotFoundError } from '../../email/error/email-address-not-found.error.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonRepository } from '../../person/persistence/person.repository.js';
+import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
 import {
-    DBiamPersonenkontextRepo,
     type ExternalPkData,
-} from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+    PersonenkontextExternalDataRepo,
+} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { type ServiceProvider } from '../../service-provider/domain/service-provider.js';
 import { type UserExternalData, UserExternaldataService } from './user-externaldata.service.js';
@@ -27,8 +27,8 @@ import { type UserExternalData, UserExternaldataService } from './user-externald
 describe('UserExternaldataService', () => {
     let module: TestingModule;
     let sut: UserExternaldataService;
-    let personenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
-    let personRepositoryMock: DeepMocked<PersonRepository>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalDataRepo>;
+    let personRepositoryMock: DeepMocked<PersonExternalDataRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
 
     const oxContextId: string = 'test-context-id';
@@ -48,12 +48,12 @@ describe('UserExternaldataService', () => {
             providers: [
                 UserExternaldataService,
                 {
-                    provide: DBiamPersonenkontextRepo,
-                    useValue: createMock<DBiamPersonenkontextRepo>(DBiamPersonenkontextRepo),
+                    provide: PersonenkontextExternalDataRepo,
+                    useValue: createMock<PersonenkontextExternalDataRepo>(PersonenkontextExternalDataRepo),
                 },
                 {
-                    provide: PersonRepository,
-                    useValue: createMock<PersonRepository>(PersonRepository),
+                    provide: PersonExternalDataRepo,
+                    useValue: createMock<PersonExternalDataRepo>(PersonExternalDataRepo),
                 },
                 {
                     provide: EmailResolverService,
@@ -63,8 +63,8 @@ describe('UserExternaldataService', () => {
         }).compile();
 
         sut = module.get(UserExternaldataService);
-        personenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
-        personRepositoryMock = module.get(PersonRepository);
+        personenkontextRepoMock = module.get(PersonenkontextExternalDataRepo);
+        personRepositoryMock = module.get(PersonExternalDataRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
     });
 
@@ -89,7 +89,7 @@ describe('UserExternaldataService', () => {
             });
 
             personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-            personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
             personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([permittedPk]);
 
             return { person, permittedPk };
@@ -126,7 +126,7 @@ describe('UserExternaldataService', () => {
                 const person: Person<true> = DoFactory.createPerson(true);
 
                 personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+                personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
                 personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([
                     createExternalPkData({
                         serviceProvider: [DoFactory.createServiceProvider(true, { keycloakClientId: 'other-client' })],
@@ -171,7 +171,7 @@ describe('UserExternaldataService', () => {
                 });
 
                 personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+                personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
                 personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([
                     permittedPk,
                     permittedPkWithoutKennung,
@@ -215,9 +215,9 @@ describe('UserExternaldataService', () => {
 
                 personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
                 personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([pk]);
-                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([
+                personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([
                     {
-                        personenkontext: DoFactory.createPersonenkontext(true, { id: pk.pkId }),
+                        pkId: pk.pkId,
                         serviceProvider: erweiterterServiceProvider,
                     },
                 ]);
@@ -243,7 +243,7 @@ describe('UserExternaldataService', () => {
                 const person: Person<true> = DoFactory.createPerson(true);
 
                 personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+                personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
                 personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([
                     createExternalPkData({
                         rollenart: RollenArt.LEHR,

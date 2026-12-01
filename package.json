@@ -19,6 +19,8 @@
         "start": "nest start server",
         "start:debug": "nest start server --debug 9229 --watch",
         "start:prod": "node dist/src/server/main.js",
+        "keycloak-external-data": "nest start keycloak-external-data",
+        "debug:keycloak-external-data": "nest start keycloak-external-data --debug 9231 --watch",
         "test": "npm run type-check-test && vitest",
         "test:ci": "npm run type-check-test && vitest --coverage",
         "test:cov": "npm run type-check-test && vitest --coverage",
