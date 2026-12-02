@@ -7,7 +7,10 @@ import { lastValueFrom } from 'rxjs';
 
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
 import { ServerConfig } from '../../../../../shared/config/index.js';
-import { SchulconnexConfig } from '../../../../../shared/config/schulconnex.config.js';
+import {
+    PUSH_OIDC_CLIENT_SECRET_REF_PATTERN,
+    SchulconnexConfig,
+} from '../../../../../shared/config/schulconnex.config.js';
 import { DomainError, SchulconnexPushError } from '../../../../../shared/error/index.js';
 import { PersonID, PersonenkontextID } from '../../../../../shared/types/aggregate-ids.types.js';
 import { Err, Ok } from '../../../../../shared/util/result.js';
@@ -40,14 +43,13 @@ const OIDC_TOKEN_MAX_RETRIES: number = 3;
 
 @Injectable()
 export class SchulconnexPushApiClient {
-
-    public static readonly PUSH_OIDC_SECRET_PREFIX: string = 'SCHULCONNEX_PUSH_OIDC_SECRET_';
-
     private readonly maxAttempts: number;
 
     private readonly retryDelayMs: number;
 
     private readonly requestTimeoutMs: number;
+
+    private readonly oidcClientSecrets?: Readonly<Record<string, string>>;
 
     public constructor(
         private readonly httpService: HttpService,
@@ -59,6 +61,7 @@ export class SchulconnexPushApiClient {
         this.maxAttempts = config.PUSH_MAX_ATTEMPTS;
         this.retryDelayMs = config.PUSH_RETRY_DELAY_MS;
         this.requestTimeoutMs = config.PUSH_REQUEST_TIMEOUT_MS;
+        this.oidcClientSecrets = config.PUSH_OIDC_CLIENT_SECRETS;
     }
 
     /** PUT /v1/personen/{personId} */
@@ -154,10 +157,10 @@ export class SchulconnexPushApiClient {
         if (!oidcTokenEndpoint?.trim() || !oidcClientId?.trim() || !oidcClientSecretRef?.trim()) {
             return Err(new SchulconnexPushError(`Missing OIDC configuration for registry ${registry.id}`));
         }
-        if (!this.isValidClientSecretReference(oidcClientSecretRef)) {
+        if (!PUSH_OIDC_CLIENT_SECRET_REF_PATTERN.test(oidcClientSecretRef)) {
             return Err(new SchulconnexPushError(`Invalid OIDC client secret reference for registry ${registry.id}`));
         }
-        const clientSecret: string | undefined = process.env[this.constructClientSecretReference(oidcClientSecretRef)];
+        const clientSecret: string | undefined = this.oidcClientSecrets?.[oidcClientSecretRef];
         if (!clientSecret?.trim()) {
             return Err(new SchulconnexPushError(`OIDC client secret not configured for registry ${registry.id}`));
         }
@@ -242,14 +245,6 @@ export class SchulconnexPushApiClient {
 
             return Err(new SchulconnexPushError(failure));
         }
-    }
-
-    private isValidClientSecretReference(oidcClientSecretRef: string): boolean {
-        return /^[A-Z0-9_]+$/.test(oidcClientSecretRef);
-    }
-
-    private constructClientSecretReference(oidcClientSecretRef: string): string {
-        return `${SchulconnexPushApiClient.PUSH_OIDC_SECRET_PREFIX}${oidcClientSecretRef}`;
     }
 
     /** Client errors (4xx) won't succeed by repeating the same request, except for timeouts and rate limiting. */
