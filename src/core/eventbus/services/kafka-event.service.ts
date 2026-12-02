@@ -80,6 +80,11 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
                 `HANDLER_TIMEOUT (${this.handlerTimeoutMs}ms) + HANDLER_CANCEL_GRACE (${this.handlerCancelGraceMs}ms) + reserve (${POST_PROCESSING_RESERVE}ms) must be smaller than MAX_POLL_INTERVAL (${this.maxPollIntervalMs}ms)`,
             );
         }
+        if (this.maxPollIntervalMs < this.kafkaConfig.SESSION_TIMEOUT) {
+            throw new InvalidKafkaConfigError(
+                `MAX_POLL_INTERVAL (${this.maxPollIntervalMs}ms) must not be smaller than SESSION_TIMEOUT (${this.kafkaConfig.SESSION_TIMEOUT}ms)`,
+            );
+        }
         this.consumer = this.kafka.consumer({
             'group.id': this.kafkaConfig.GROUP_ID,
             'session.timeout.ms': this.kafkaConfig.SESSION_TIMEOUT,
