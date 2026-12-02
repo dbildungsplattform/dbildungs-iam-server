@@ -201,6 +201,24 @@ describe('AuthenticationController', () => {
                 });
             });
 
+            it('should preserve the ID token when request.logout clears the user', () => {
+                const user: PassportUser = createPassportUserMock();
+                const requestMock: Request = setupRequest(user);
+                oidcClient.issuer.metadata = { end_session_endpoint: faker.internet.url() } as IssuerMetadata;
+                (requestMock.logout as Mock).mockImplementation((cb: (err?: Error) => void): void => {
+                    requestMock.passportUser = undefined;
+                    cb();
+                });
+
+                authController.logout(requestMock, createResponseMock());
+
+                expect(oidcClient.endSessionUrl).toHaveBeenCalledWith<[EndSessionParameters]>({
+                    id_token_hint: user.id_token,
+                    post_logout_redirect_uri: frontendConfig.LOGOUT_REDIRECT,
+                    client_id: oidcClient.metadata.client_id,
+                });
+            });
+
             it('should redirect to return value of endSessionUrl', () => {
                 const user: PassportUser = createPassportUserMock();
                 const requestMock: Request = setupRequest(user);

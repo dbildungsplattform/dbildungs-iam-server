@@ -106,17 +106,8 @@ export class AuthenticationController {
                     this.logger.logUnknownAsError('An error occurred while trying to destroy the session', destroyErr);
                 }
 
-                if (this.client.issuer.metadata.end_session_endpoint) {
-                    const endSessionUrl: string = this.client.endSessionUrl({
-                        id_token_hint: idToken,
-                        post_logout_redirect_uri: this.logoutRedirect,
-                        client_id: this.client.metadata.client_id,
-                    });
-
-                    res.redirect(endSessionUrl);
-                } else {
-                    res.redirect(this.logoutRedirect);
-                }
+                const logoutUrl: string = this.getLogoutRedirectUrl(idToken);
+                res.redirect(logoutUrl);
             });
         });
     }
@@ -221,5 +212,17 @@ export class AuthenticationController {
         const endpoint: string | undefined = this.client.issuer.metadata.authorization_endpoint;
         const setNewPasswordUrl: string = `${endpoint}?client_id=${clientId}&login_hint=${login_hint}&response_type=${responseType}&scope=${scope}&kc_action=${kcAction}&redirect_uri=${redirectUrl}`;
         res.redirect(setNewPasswordUrl);
+    }
+
+    private getLogoutRedirectUrl(idToken: string | undefined): string {
+        if (this.client.issuer.metadata.end_session_endpoint) {
+            return this.client.endSessionUrl({
+                id_token_hint: idToken,
+                post_logout_redirect_uri: this.logoutRedirect,
+                client_id: this.client.metadata.client_id,
+            });
+        }
+
+        return this.logoutRedirect;
     }
 }
