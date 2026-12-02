@@ -1,6 +1,7 @@
 import {
     Controller,
     Get,
+    Post,
     Inject,
     Req,
     Res,
@@ -84,7 +85,7 @@ export class AuthenticationController {
         res.redirect(target);
     }
 
-    @Get('logout')
+    @Post('logout')
     @Public()
     @ApiBearerAuth()
     @ApiOAuth2(['openid'])
