@@ -508,6 +508,7 @@ describe('KafkaEventService', () => {
             vi.useFakeTimers();
             configService.getOrThrow.mockReturnValue({
                 ...defaultKafkaConfig,
+                SESSION_TIMEOUT: 120000,
                 MAX_POLL_INTERVAL: 120000,
                 HANDLER_TIMEOUT: 1000,
                 HANDLER_CANCEL_GRACE: 500,
