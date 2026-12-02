@@ -97,13 +97,13 @@ export class AuthenticationController {
         req.logout((logoutErr?: Error) => {
             if (logoutErr) {
                 // Error should not stop logout process
-                this.logger.info('An error occurres while trying to log out', logoutErr);
+                this.logger.logUnknownAsError('An error occurres while trying to log out', logoutErr);
             }
 
             req.session.destroy((destroyErr?: Error) => {
                 if (destroyErr) {
                     // Error should not stop logout process
-                    this.logger.info('An error occurred while trying to destroy the session', destroyErr);
+                    this.logger.logUnknownAsError('An error occurred while trying to destroy the session', destroyErr);
                 }
 
                 if (this.client.issuer.metadata.end_session_endpoint) {
