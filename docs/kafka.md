@@ -83,3 +83,11 @@ Print consumer groups:
 
 Print offsets:
 `kafka-consumer-groups.sh --bootstrap-server dbildungs-iam-kafka.spsh.svc.cluster.local:9092 --describe --group spsh-group --command-config /tmp/client.properties`
+
+## Timeouts and Heartbeats
+
+- Every HEARTBEAT_INTERVAL the Kafka Client sends a heartbeat to the Broker. If the broker recieves no heartbeat for SESSION_TIMEOUT ms, it assumes the client dead and rebalances.
+
+- HANDLER_TIMEOUT is how long the Kafka Event Service waits for the Handler to finish. Each KeepAlive() call restarts the timer, limited by a deadline (currently 285000 ms).
+
+- A Handler that goes above the deadline recieves an abort signal. If he doesnt close gracefully, he is abandoned after HANDLER_CANCEL_GRACE.
