@@ -1,18 +1,21 @@
 import {
     Controller,
     Get,
+    Post,
     Inject,
     Req,
     Res,
     Session,
     UseGuards,
     Query,
+    BadRequestException,
     UnauthorizedException,
     InternalServerErrorException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
     ApiBearerAuth,
+    ApiBadRequestResponse,
     ApiInternalServerErrorResponse,
     ApiOAuth2,
     ApiOkResponse,
@@ -84,41 +87,49 @@ export class AuthenticationController {
         res.redirect(target);
     }
 
-    @Get('logout')
+    @Post('logout')
     @Public()
     @ApiBearerAuth()
     @ApiOAuth2(['openid'])
-    @ApiOperation({ summary: 'Used to log out the current user.' })
+    @ApiOperation({
+        summary: 'Used to log out the current user.',
+        description:
+            'Authenticated or CSRF-token-bearing sessions require a valid CSRF token in the X-CSRF-Token header or csrfToken form field.',
+    })
     @ApiResponse({ status: 302, description: 'Redirect to logout.' })
+    @ApiBadRequestResponse({ description: 'Invalid or missing CSRF token for a session logout.' })
     @ApiInternalServerErrorResponse({ description: 'Internal server error while trying to log out.' })
     public logout(@Req() req: Request, @Res() res: Response): void {
-        const idToken: string | undefined = req.passportUser?.id_token;
+        this.checkCSRFToken(req);
+
+        const idToken: string | undefined = this.extractIdToken(req);
 
         req.logout((logoutErr?: Error) => {
             if (logoutErr) {
                 // Error should not stop logout process
-                this.logger.info('An error occurres while trying to log out', logoutErr);
+                this.logger.logUnknownAsError('An error occurres while trying to log out', logoutErr);
             }
 
             req.session.destroy((destroyErr?: Error) => {
                 if (destroyErr) {
                     // Error should not stop logout process
-                    this.logger.info('An error occurred while trying to destroy the session', destroyErr);
+                    this.logger.logUnknownAsError('An error occurred while trying to destroy the session', destroyErr);
                 }
 
-                if (this.client.issuer.metadata.end_session_endpoint) {
-                    const endSessionUrl: string = this.client.endSessionUrl({
-                        id_token_hint: idToken,
-                        post_logout_redirect_uri: this.logoutRedirect,
-                        client_id: this.client.metadata.client_id,
-                    });
-
-                    res.redirect(endSessionUrl);
-                } else {
-                    res.redirect(this.logoutRedirect);
-                }
+                const logoutUrl: string = this.getLogoutRedirectUrl(idToken);
+                res.redirect(logoutUrl);
             });
         });
+    }
+
+    private checkCSRFToken(req: Request): void {
+        if ((req.isAuthenticated() || req.session?.csrfToken) && !this.csrfTokenService.validateToken(req)) {
+            throw new BadRequestException('Invalid or missing CSRF token');
+        }
+    }
+
+    private extractIdToken(req: Request): string | undefined {
+        return req.passportUser?.id_token;
     }
 
     @Get('csrf-token')
@@ -221,5 +232,17 @@ export class AuthenticationController {
         const endpoint: string | undefined = this.client.issuer.metadata.authorization_endpoint;
         const setNewPasswordUrl: string = `${endpoint}?client_id=${clientId}&login_hint=${login_hint}&response_type=${responseType}&scope=${scope}&kc_action=${kcAction}&redirect_uri=${redirectUrl}`;
         res.redirect(setNewPasswordUrl);
+    }
+
+    private getLogoutRedirectUrl(idToken: string | undefined): string {
+        if (this.client.issuer.metadata.end_session_endpoint) {
+            return this.client.endSessionUrl({
+                id_token_hint: idToken,
+                post_logout_redirect_uri: this.logoutRedirect,
+                client_id: this.client.metadata.client_id,
+            });
+        }
+
+        return this.logoutRedirect;
     }
 }

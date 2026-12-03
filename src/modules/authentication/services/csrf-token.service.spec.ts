@@ -146,6 +146,25 @@ describe('CsrfTokenService', () => {
             });
         });
 
+        describe('when token is extracted from a form body', () => {
+            it('should return true when the form token matches the session', () => {
+                const requestMock: Request = setupRequest('session-token');
+                requestMock.body = { csrfToken: 'session-token' };
+
+                expect(csrfTokenService.validateToken(requestMock)).toBe(true);
+            });
+
+            it.each([['wrong-token'], [''], [['session-token']], [{ token: 'session-token' }], [null]])(
+                'should reject invalid form token %j',
+                (csrfToken: unknown) => {
+                    const requestMock: Request = setupRequest('session-token');
+                    requestMock.body = { csrfToken };
+
+                    expect(csrfTokenService.validateToken(requestMock)).toBe(false);
+                },
+            );
+        });
+
         describe('when tokens are missing', () => {
             it('should return false when session token is missing', () => {
                 const requestMock: Request = setupRequest(undefined, 'some-token');
