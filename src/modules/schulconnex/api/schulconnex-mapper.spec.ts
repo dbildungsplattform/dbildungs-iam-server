@@ -18,6 +18,11 @@ import {
 } from './schulconnex-enums.js';
 import { SchulconnexMapper } from './schulconnex-mapper.js';
 import { createMock } from '../../../../test/utils/createMock.js';
+import {
+    type SchulconnexPushPersonDto,
+    type SchulconnexPushPersonenkontextDto,
+} from '../push-api/adapter/domain/schulconnex-push.dto.js';
+import { type PersonInfoKontextDtoV2 } from './personinfo/v2/person-info-kontext.response.v2.js';
 
 describe('SchulconnexMapper', () => {
     const sut: typeof SchulconnexMapper = SchulconnexMapper;
@@ -223,5 +228,123 @@ describe('SchulconnexMapper', () => {
             personenkontexte: [],
             beziehungen: [],
         });
+    });
+
+    describe('push mapping', () => {
+        it('should map a push person without requiring a person aggregate', () => {
+            const pushPerson: SchulconnexPushPersonDto = {
+                id: 'person-1',
+                vorname: 'Anna',
+                familienname: 'Test',
+            };
+
+            const result: PersonInfoPersonDtoV2 = sut.mapPushPerson(pushPerson);
+
+            expect(result).toBeInstanceOf(PersonInfoPersonDtoV2);
+            expect(JSON.parse(JSON.stringify(result))).toEqual({
+                name: {
+                    familiennamen: 'Test',
+                    familienname: 'Test',
+                    vorname: 'Anna',
+                },
+            });
+        });
+
+        it('should map a push personenkontext without requiring aggregates', () => {
+            const pushKontext: SchulconnexPushPersonenkontextDto = {
+                id: 'kontext-1',
+                personId: 'person-1',
+                rolleId: 'rolle-1',
+                rolle: RollenArt.LEHR,
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Testschule',
+                    typ: OrganisationsTyp.SCHULE,
+                },
+                userLocks: [],
+                email,
+            };
+
+            const result: PersonInfoKontextDtoV2 = sut.mapPushPersonenkontext(pushKontext);
+
+            expect(JSON.parse(JSON.stringify(result))).toEqual({
+                id: 'kontext-1',
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Testschule',
+                    typ: SchulconnexOrganisationTyp.SCHULE,
+                },
+                rolle: SchulconnexRolle.LEHR,
+                spshRolleId: 'rolle-1',
+                erreichbarkeiten: [
+                    {
+                        typ: SchulconnexErreichbarkeitTyp.EMAIL,
+                        kennung: 'anna.test@schule-sh.de',
+                    },
+                ],
+                personenstatus: SchulconnexPersonenstatus.AKTIV,
+                gruppen: [],
+            });
+        });
+
+        it('should omit the status and email when mapping a locked push personenkontext without email', () => {
+            const pushKontext: SchulconnexPushPersonenkontextDto = {
+                id: 'kontext-1',
+                personId: 'person-1',
+                rolleId: 'rolle-1',
+                rolle: RollenArt.LERN,
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Testschule',
+                    typ: OrganisationsTyp.SCHULE,
+                },
+                userLocks: [createMock(UserLock)],
+                email: undefined,
+            };
+
+            const result: object = JSON.parse(JSON.stringify(sut.mapPushPersonenkontext(pushKontext))) as object;
+
+            expect(result).toEqual({
+                id: 'kontext-1',
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Testschule',
+                    typ: SchulconnexOrganisationTyp.SCHULE,
+                },
+                rolle: SchulconnexRolle.LERN,
+                spshRolleId: 'rolle-1',
+                erreichbarkeiten: [],
+                gruppen: [],
+            });
+        });
+
+        it.each([
+            [OrganisationsTyp.SCHULE, SchulconnexOrganisationTyp.SCHULE],
+            [OrganisationsTyp.LAND, SchulconnexOrganisationTyp.SONSTIGE],
+        ])(
+            'should map push organisation type %s to %s',
+            (typ: OrganisationsTyp, expected: SchulconnexOrganisationTyp) => {
+                const pushKontext: SchulconnexPushPersonenkontextDto = {
+                    id: 'kontext-1',
+                    personId: 'person-1',
+                    rolleId: 'rolle-1',
+                    rolle: RollenArt.LEHR,
+                    organisation: {
+                        id: 'schule-1',
+                        kennung: '123456',
+                        name: 'Testschule',
+                        typ,
+                    },
+                    userLocks: [],
+                    email: undefined,
+                };
+
+                expect(sut.mapPushPersonenkontext(pushKontext).organisation.typ).toBe(expected);
+            },
+        );
     });
 });
