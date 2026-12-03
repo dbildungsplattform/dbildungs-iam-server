@@ -8,12 +8,14 @@ import {
     Session,
     UseGuards,
     Query,
+    BadRequestException,
     UnauthorizedException,
     InternalServerErrorException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import {
     ApiBearerAuth,
+    ApiBadRequestResponse,
     ApiInternalServerErrorResponse,
     ApiOAuth2,
     ApiOkResponse,
@@ -89,11 +91,18 @@ export class AuthenticationController {
     @Public()
     @ApiBearerAuth()
     @ApiOAuth2(['openid'])
-    @ApiOperation({ summary: 'Used to log out the current user.' })
+    @ApiOperation({
+        summary: 'Used to log out the current user.',
+        description:
+            'Authenticated or CSRF-token-bearing sessions require a valid CSRF token in the X-CSRF-Token header or csrfToken form field.',
+    })
     @ApiResponse({ status: 302, description: 'Redirect to logout.' })
+    @ApiBadRequestResponse({ description: 'Invalid or missing CSRF token for a session logout.' })
     @ApiInternalServerErrorResponse({ description: 'Internal server error while trying to log out.' })
     public logout(@Req() req: Request, @Res() res: Response): void {
-        const idToken: string | undefined = req.passportUser?.id_token;
+        this.checkCSRFToken(req);
+
+        const idToken: string | undefined = this.extractIdToken(req);
 
         req.logout((logoutErr?: Error) => {
             if (logoutErr) {
@@ -111,6 +120,16 @@ export class AuthenticationController {
                 res.redirect(logoutUrl);
             });
         });
+    }
+
+    private checkCSRFToken(req: Request): void {
+        if ((req.isAuthenticated() || req.session?.csrfToken) && !this.csrfTokenService.validateToken(req)) {
+            throw new BadRequestException('Invalid or missing CSRF token');
+        }
+    }
+
+    private extractIdToken(req: Request): string | undefined {
+        return req.passportUser?.id_token;
     }
 
     @Get('csrf-token')
