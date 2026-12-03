@@ -7,9 +7,9 @@ export class SchulconnexPushRegistry<WasPersisted extends boolean> {
         public readonly updatedAt: Persisted<Date, WasPersisted>,
         public serviceProviderId: ServiceProviderID,
         public baseUrl: string,
-        public oidcTokenEndpoint: Option<string>,
-        public oidcClientId: Option<string>,
-        public oidcClientSecretRef: Option<string>,
+        public oidcTokenEndpoint: string,
+        public oidcClientId: string,
+        public oidcClientSecretRef: string,
     ) {}
 
     public static construct(
@@ -18,9 +18,9 @@ export class SchulconnexPushRegistry<WasPersisted extends boolean> {
         updatedAt: Date,
         serviceProviderId: ServiceProviderID,
         baseUrl: string,
-        oidcTokenEndpoint: Option<string>,
-        oidcClientId: Option<string>,
-        oidcClientSecretRef: Option<string>,
+        oidcTokenEndpoint: string,
+        oidcClientId: string,
+        oidcClientSecretRef: string,
     ): SchulconnexPushRegistry<true> {
         return new SchulconnexPushRegistry(
             id,

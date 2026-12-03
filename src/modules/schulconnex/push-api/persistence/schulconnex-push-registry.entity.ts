@@ -19,12 +19,12 @@ export class SchulconnexPushRegistryEntity extends TimestampedEntity {
     @Property({ type: 'text', nullable: false })
     public baseUrl!: string;
 
-    @Property({ type: 'text', nullable: true })
-    public oidcTokenEndpoint: string | null = null;
+    @Property({ type: 'text', nullable: false })
+    public oidcTokenEndpoint!: string;
 
-    @Property({ type: 'text', nullable: true })
-    public oidcClientId: string | null = null;
+    @Property({ type: 'text', nullable: false })
+    public oidcClientId!: string;
 
-    @Property({ type: 'text', nullable: true })
-    public oidcClientSecretRef: string | null = null;
+    @Property({ type: 'text', nullable: false })
+    public oidcClientSecretRef!: string;
 }

@@ -95,9 +95,6 @@ Store only `EXAMPLE_PROVIDER` in the corresponding registry's `oidc_client_secre
 `oidc_token_endpoint` and `oidc_client_id`. Adding a provider does not require a chart change.
 Restart the backend pods after secret changes so they pick up the new environment variables.
 
-The Secret is optional for deployments without OIDC configuration. Existing registry rows can
-leave the new fields unset until OIDC authentication is enabled.
-
 ## Developer Guide
 
 > [!CAUTION]
