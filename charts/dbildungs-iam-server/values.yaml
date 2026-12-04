@@ -108,6 +108,13 @@ emailMicroserviceAuth:
   secrets_json: ""
   ox_password: ""
 
+keycloakExternalDataMicroserviceAuth:
+  # existingSecret: Refers to a secret already present in the cluster, which is required.
+  existingSecret: ""
+  secretName: dbildungs-iam-server-keycloak-external-data
+  secrets_json: ""
+  redis_password: ""
+
 ox:
   enabled: false
   username: "oxadmin"
@@ -296,6 +303,75 @@ emailBackend:
   extraVolumeMounts: []
   env:
     maxOldSpaceSize: 3584
+
+keycloakExternalDataBackend:
+  replicaCount: 1
+  maxUnavailable: "50%"
+  maxSurge: "50%"
+  image:
+    repository: ghcr.io/dbildungsplattform/dbildungs-iam-server
+    tag: ""
+    pullPolicy: Always
+  containerPorts:
+    http: 9096
+  resources:
+    limits:
+      cpu: 2
+      memory: 4G
+    requests:
+      cpu: 200m
+      memory: 200Mi
+  startupProbe:
+    enabled: true
+    initialDelaySeconds: 10
+    periodSeconds: 10
+    failureThreshold: 5
+    httpGet:
+      scheme: "HTTP"
+      port: 9096
+      path: "/health"
+  livenessProbe:
+    enabled: true
+    initialDelaySeconds: 10
+    httpGet:
+      scheme: "HTTP"
+      port: 9096
+      path: "/health"
+  readinessProbe:
+    enabled: true
+    initialDelaySeconds: 10
+    httpGet:
+      scheme: "HTTP"
+      port: 9096
+      path: "/health"
+  service:
+    type: ClusterIP
+    ports:
+      http: 80
+  serviceMonitor:
+    enabled: false # No Metrics yet?
+    path: "/metrics"
+    interval: 30m
+    endpoints:
+      - port: "web"
+  extraEnvVars: []
+  extraVolumes: []
+  volumeMounts:
+    - mountPath: /app/config/keycloak-external-data-config.json
+      subPath: config-json
+      name: config-volume
+      readOnly: true
+    - mountPath: /app/config/keycloak-external-data-secrets.json
+      subPath: secrets-json
+      name: secret-volume
+  extraVolumeMounts: []
+  env:
+    maxOldSpaceSize: 3584
+  autoscaling:
+    enabled: false
+    minReplicas: 1
+    maxReplicas: 5
+    targetCPUUtilizationPercentage: 60
 
 redis:
   host: dbildungs-iam-valkey-master.spsh.svc.cluster.local

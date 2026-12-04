@@ -1,0 +1,32 @@
+{{- if .Values.keycloakExternalDataBackend.autoscaling.enabled }}
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ include "common.names.name" . }}-keycloak-external-data-backend
+  namespace: {{ template "common.names.namespace" . }}
+  labels:
+    app.kubernetes.io/name: {{ include "common.names.name" . }}-keycloak-external-data-backend
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/version: {{ .Chart.AppVersion }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ include "common.names.name" . }}-keycloak-external-data-backend
+  minReplicas: {{ .Values.keycloakExternalDataBackend.autoscaling.minReplicas }}
+  maxReplicas: {{ .Values.keycloakExternalDataBackend.autoscaling.maxReplicas }}
+  behavior:
+    scaleDown:
+      policies:
+        - type: Percent
+          value: 100
+          periodSeconds: 60
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.keycloakExternalDataBackend.autoscaling.targetCPUUtilizationPercentage }}
+{{- end }}

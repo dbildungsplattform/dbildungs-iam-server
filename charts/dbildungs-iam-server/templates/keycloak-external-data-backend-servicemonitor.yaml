@@ -1,0 +1,23 @@
+{{ if .Values.keycloakExternalDataBackend.serviceMonitor.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ template "common.names.name" . }}-keycloak-external-data
+  namespace: {{ template "common.names.namespace" . }}
+  labels:
+    {{- include "common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak-external-data-backend
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ include "common.names.namespace" . | quote }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ template "common.names.name" . }}
+      app.kubernetes.io/component: keycloak-external-data-backend
+  endpoints:
+    - port: {{ (index .Values.keycloakExternalDataBackend.serviceMonitor.endpoints 0).port }}
+      path: {{ .Values.keycloakExternalDataBackend.serviceMonitor.path }}
+      interval: {{ .Values.keycloakExternalDataBackend.serviceMonitor.interval }}
+{{ end }}
+
