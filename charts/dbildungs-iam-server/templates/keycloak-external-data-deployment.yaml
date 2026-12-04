@@ -1,0 +1,72 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ template "common.names.name" . }}-keycloak-external-data-backend
+  namespace: {{ template "common.names.namespace" . }}
+  labels:
+    {{- include "common.labels" . | nindent 4 }}
+    app.kubernetes.io/component: keycloak-external-data-backend
+spec:
+  {{- if not .Values.keycloakExternalDataBackend.autoscaling.enabled }}
+  replicas: {{ .Values.keycloakExternalDataBackend.replicaCount }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: {{ .Values.keycloakExternalDataBackend.maxUnavailable }}
+      maxSurge: {{ .Values.keycloakExternalDataBackend.maxSurge }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ template "common.names.name" . }}
+      app.kubernetes.io/component: keycloak-external-data-backend
+  template:
+    metadata:
+      labels:
+        {{- include "common.labels" . | nindent 8 }}
+        app.kubernetes.io/component: keycloak-external-data-backend
+    spec:
+      automountServiceAccountToken: false
+      containers:
+        - name: "{{ template "common.names.name" . }}-keycloak-external-data-backend"
+          image: "{{ .Values.keycloakExternalDataBackend.image.repository }}:{{ .Values.keycloakExternalDataBackend.image.tag | default .Chart.AppVersion }}"
+          imagePullPolicy: {{ .Values.keycloakExternalDataBackend.image.pullPolicy | default "Always"}}
+          securityContext: {{- omit .Values.containerSecurityContext "enabled" | toYaml | nindent 12 }}
+          command: ['node', 'dist/src/keycloak-external-data/main.js']
+          ports:
+            - name: web
+              containerPort: {{ .Values.keycloakExternalDataBackend.containerPorts.http }}
+              protocol: TCP
+          env:
+            {{- include "dbildungs-iam-server-keycloak-external-data-backend-envs" . | nindent 12 }}
+            {{- if .Values.keycloakExternalDataBackend.extraEnvVars }}
+            {{ toYaml .Values.keycloakExternalDataBackend.extraEnvVars | nindent 12 }}
+            {{- end }}
+          envFrom:
+            - configMapRef:
+                name: {{ template "common.names.name" . }}-keycloak-external-data
+          volumeMounts:
+            {{- toYaml .Values.keycloakExternalDataBackend.volumeMounts | nindent 12 }}
+            {{- with .Values.keycloakExternalDataBackend.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources: {{- toYaml .Values.keycloakExternalDataBackend.resources | nindent 12 }}
+          {{- if .Values.keycloakExternalDataBackend.startupProbe.enabled }}
+          startupProbe: {{- omit .Values.keycloakExternalDataBackend.startupProbe "enabled" | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if .Values.keycloakExternalDataBackend.livenessProbe.enabled }}
+          livenessProbe: {{- omit .Values.keycloakExternalDataBackend.livenessProbe "enabled" | toYaml | nindent 12 }}
+          {{- end }}
+          {{- if .Values.keycloakExternalDataBackend.readinessProbe.enabled }}
+          readinessProbe: {{- omit .Values.keycloakExternalDataBackend.readinessProbe "enabled" | toYaml | nindent 12 }}
+          {{- end }}
+      restartPolicy: {{ .Values.restartPolicy }}
+      volumes:
+        - name: config-volume
+          configMap:
+            name: {{ template "common.names.name" . }}-keycloak-external-data
+        - name: secret-volume
+          secret:
+            secretName: {{ default .Values.keycloakExternalDataMicroserviceAuth.existingSecret .Values.keycloakExternalDataMicroserviceAuth.secretName }}
+        {{- with .Values.keycloakExternalDataBackend.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

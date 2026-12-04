@@ -1,6 +1,6 @@
 {
     "HOST": {
-        "PORT": 9095
+        "PORT": 9096
     },
     "LOGGING": {
         "DEFAULT_LOG_LEVEL": "info"
