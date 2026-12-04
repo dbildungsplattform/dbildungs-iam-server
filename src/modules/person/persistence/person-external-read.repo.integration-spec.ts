@@ -9,23 +9,23 @@ import {
     DoFactory,
 } from '../../../../test/utils/index.js';
 import { Person } from '../domain/person.js';
-import { PersonExternalDataRepo } from './person-external-data.repo.js';
+import { PersonExternalReadRepo } from './person-external-read.repo.js';
 import { PersonEntity } from './person.entity.js';
 import { mapAggregateToData } from './person.repository.js';
 
-describe('PersonExternalDataRepo', () => {
+describe('PersonExternalReadRepo', () => {
     let module: TestingModule;
-    let sut: PersonExternalDataRepo;
+    let sut: PersonExternalReadRepo;
     let orm: MikroORM;
     let em: EntityManager;
 
     beforeAll(async () => {
         module = await Test.createTestingModule({
             imports: [ConfigTestModule, DatabaseTestModule.forRoot({ isDatabaseRequired: true })],
-            providers: [PersonExternalDataRepo],
+            providers: [PersonExternalReadRepo],
         }).compile();
 
-        sut = module.get(PersonExternalDataRepo);
+        sut = module.get(PersonExternalReadRepo);
         orm = module.get(MikroORM);
         em = module.get(EntityManager);
 

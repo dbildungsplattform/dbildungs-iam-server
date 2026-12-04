@@ -23,23 +23,23 @@ import { type ServiceProvider } from '../../service-provider/domain/service-prov
 import {
     type ErweiterterServiceProviderForPkId,
     type ExternalPkData,
-    PersonenkontextExternalDataRepo,
-} from './personenkontext-external-data.repo.js';
+    PersonenkontextExternalReadRepo,
+} from './personenkontext-external-read.repo.js';
 import { type PersonenkontextEntity } from './personenkontext.entity.js';
 
-describe('PersonenkontextExternalDataRepo', () => {
+describe('PersonenkontextExternalReadRepo', () => {
     let module: TestingModule;
-    let sut: PersonenkontextExternalDataRepo;
+    let sut: PersonenkontextExternalReadRepo;
     let orm: MikroORM;
     let em: EntityManager;
 
     beforeAll(async () => {
         module = await Test.createTestingModule({
             imports: [ConfigTestModule, DatabaseTestModule.forRoot({ isDatabaseRequired: true })],
-            providers: [PersonenkontextExternalDataRepo],
+            providers: [PersonenkontextExternalReadRepo],
         }).compile();
 
-        sut = module.get(PersonenkontextExternalDataRepo);
+        sut = module.get(PersonenkontextExternalReadRepo);
         orm = module.get(MikroORM);
         em = module.get(EntityManager);
 

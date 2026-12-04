@@ -44,9 +44,10 @@ Discovery and TLS remain configurable through `REDIS_SENTINEL_ENABLED`, `REDIS_S
 Start the service with `npx nest start keycloak-external-data`.
 It only needs `config/keycloak-external-data-config.json` and the optional
 `config/keycloak-external-data-secrets.json`; Instead of the backend modules it uses
-slim, read-only repositories (`PersonExternalDataRepo`,
-`PersonenkontextExternalDataRepo`) and provides `EmailResolverService` directly.
+slim, read-only repositories (`PersonExternalReadRepo`,
+`PersonenkontextExternalReadRepo`) and provides `EmailResolverService` directly.
 The school lookup shared with UserInfo uses `OrganisationExternalReadRepo`, which also only needs database access.
+
 
 The microservice settings (`HOST`, `DB`, `REDIS`, `LOGGING`, `HEADER_API_KEY`,
 `EMAIL_MICROSERVICE`) are also exposed unnamespaced through the global

@@ -12,12 +12,12 @@ import { EmailResolverService } from '../../email-resolver/domain/email-resolver
 import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { OrganisationExternalReadRepo } from '../../organisation/persistence/organisation-external-read.repo.js';
 import { Person } from '../../person/domain/person.js';
-import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
+import { PersonExternalReadRepo } from '../../person/persistence/person-external-read.repo.js';
 import {
     ErweiterterServiceProviderForPkId,
     ExternalPkData,
-    PersonenkontextExternalDataRepo,
-} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
+    PersonenkontextExternalReadRepo,
+} from '../../personenkontext/persistence/personenkontext-external-read.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { ServiceProvider } from '../../service-provider/domain/service-provider.js';
 
@@ -54,8 +54,8 @@ export type UserExternalData = OptionalEmailData & {
 @Injectable()
 export class UserExternaldataService {
     public constructor(
-        private readonly personenkontextRepo: PersonenkontextExternalDataRepo,
-        private readonly personRepository: PersonExternalDataRepo,
+        private readonly personenkontextRepo: PersonenkontextExternalReadRepo,
+        private readonly personRepository: PersonExternalReadRepo,
         private readonly emailResolverService: EmailResolverService,
         private readonly organisationRepository: OrganisationExternalReadRepo,
     ) {}
