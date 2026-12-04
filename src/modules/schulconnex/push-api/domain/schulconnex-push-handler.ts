@@ -325,10 +325,32 @@ export class SchulconnexPushHandler {
         if (!data.ok) {
             return data;
         }
+
+        const pushKontexte: SchulconnexPushPersonenkontextDto[] = [];
+
         for (const eventKontext of kontexteToUpsert) {
-            if (!data.value.organisations.has(eventKontext.orgaId)) {
+            const organisation: Organisation<true, false> | undefined = data.value.organisations.get(
+                eventKontext.orgaId,
+            );
+
+            if (!organisation) {
                 return Err(new SchulconnexPushError(`Organisation ${eventKontext.orgaId} not found`));
             }
+
+            pushKontexte.push({
+                id: eventKontext.id,
+                personId: event.person.id,
+                rolleId: eventKontext.rolleId,
+                rolle: eventKontext.rolle,
+                organisation: {
+                    id: eventKontext.orgaId,
+                    kennung: eventKontext.orgaKennung,
+                    typ: eventKontext.orgaTyp,
+                    name: organisation.name,
+                },
+                userLocks: data.value.userLocks,
+                email: data.value.email,
+            });
         }
 
         if (!hadRelevantKontexte) {
@@ -345,33 +367,7 @@ export class SchulconnexPushHandler {
             }
         }
 
-        for (const eventKontext of kontexteToUpsert) {
-            const organisation: Organisation<true, false> | undefined = data.value.organisations.get(
-                eventKontext.orgaId,
-            );
-
-            if (!organisation) {
-                return Err(new SchulconnexPushError(`Organisation ${eventKontext.orgaId} not found`));
-            }
-
-            const pushKontext: SchulconnexPushPersonenkontextDto = {
-                id: eventKontext.id,
-                personId: event.person.id,
-
-                rolleId: eventKontext.rolleId,
-                rolle: eventKontext.rolle,
-
-                organisation: {
-                    id: eventKontext.orgaId,
-                    kennung: eventKontext.orgaKennung,
-                    typ: eventKontext.orgaTyp,
-                    name: organisation.name,
-                },
-
-                userLocks: data.value.userLocks,
-                email: data.value.email,
-            };
-
+        for (const pushKontext of pushKontexte) {
             // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(registry, pushKontext);
 
