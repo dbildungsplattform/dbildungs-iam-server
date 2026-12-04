@@ -15,11 +15,11 @@ import { Err, Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
 import { EmailAddressNotFoundError } from '../../email/error/email-address-not-found.error.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
+import { PersonExternalReadRepo } from '../../person/persistence/person-external-read.repo.js';
 import {
     type ExternalPkData,
-    PersonenkontextExternalDataRepo,
-} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
+    PersonenkontextExternalReadRepo,
+} from '../../personenkontext/persistence/personenkontext-external-read.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { type ServiceProvider } from '../../service-provider/domain/service-provider.js';
 import { type UserExternalData, UserExternaldataService } from './user-externaldata.service.js';
@@ -27,8 +27,8 @@ import { type UserExternalData, UserExternaldataService } from './user-externald
 describe('UserExternaldataService', () => {
     let module: TestingModule;
     let sut: UserExternaldataService;
-    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalDataRepo>;
-    let personRepositoryMock: DeepMocked<PersonExternalDataRepo>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalReadRepo>;
+    let personRepositoryMock: DeepMocked<PersonExternalReadRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
 
     const oxContextId: string = 'test-context-id';
@@ -48,12 +48,12 @@ describe('UserExternaldataService', () => {
             providers: [
                 UserExternaldataService,
                 {
-                    provide: PersonenkontextExternalDataRepo,
-                    useValue: createMock<PersonenkontextExternalDataRepo>(PersonenkontextExternalDataRepo),
+                    provide: PersonenkontextExternalReadRepo,
+                    useValue: createMock<PersonenkontextExternalReadRepo>(PersonenkontextExternalReadRepo),
                 },
                 {
-                    provide: PersonExternalDataRepo,
-                    useValue: createMock<PersonExternalDataRepo>(PersonExternalDataRepo),
+                    provide: PersonExternalReadRepo,
+                    useValue: createMock<PersonExternalReadRepo>(PersonExternalReadRepo),
                 },
                 {
                     provide: EmailResolverService,
@@ -63,8 +63,8 @@ describe('UserExternaldataService', () => {
         }).compile();
 
         sut = module.get(UserExternaldataService);
-        personenkontextRepoMock = module.get(PersonenkontextExternalDataRepo);
-        personRepositoryMock = module.get(PersonExternalDataRepo);
+        personenkontextRepoMock = module.get(PersonenkontextExternalReadRepo);
+        personRepositoryMock = module.get(PersonExternalReadRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
     });
 

@@ -31,8 +31,8 @@ The environment variables can be found in [src/shared/config/config.env.ts](../s
 Start the service with `npx nest start keycloak-external-data`.
 It only needs `config/keycloak-external-data-config.json` and the optional
 `config/keycloak-external-data-secrets.json`; Instead of the backend modules it uses
-slim, read-only repositories (`PersonExternalDataRepo`,
-`PersonenkontextExternalDataRepo`) and provides `EmailResolverService` directly.
+slim, read-only repositories (`PersonExternalReadRepo`,
+`PersonenkontextExternalReadRepo`) and provides `EmailResolverService` directly.
 
 The microservice settings (`HOST`, `DB`, `REDIS`, `LOGGING`, `HEADER_API_KEY`,
 `EMAIL_MICROSERVICE`) are also exposed unnamespaced through the global

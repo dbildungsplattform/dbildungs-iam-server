@@ -12,8 +12,8 @@ import { createMock } from '../../test/utils/createMock.js';
 import { ClassLogger } from '../core/logging/class-logger.js';
 import { UserExternaldataService } from '../modules/authentication/domain/user-externaldata.service.js';
 import { EmailResolverService } from '../modules/email-microservice/domain/email-resolver.service.js';
-import { PersonExternalDataRepo } from '../modules/person/persistence/person-external-data.repo.js';
-import { PersonenkontextExternalDataRepo } from '../modules/personenkontext/persistence/personenkontext-external-data.repo.js';
+import { PersonExternalReadRepo } from '../modules/person/persistence/person-external-read.repo.js';
+import { PersonenkontextExternalReadRepo } from '../modules/personenkontext/persistence/personenkontext-external-read.repo.js';
 import { KeycloakExternalDataAppConfig } from '../shared/config/keycloak-external-data-app.config.js';
 import { type DomainError } from '../shared/error/domain.error.js';
 import { EntityNotFoundError } from '../shared/error/entity-not-found.error.js';
@@ -63,9 +63,9 @@ describe('KeycloakExternalDataModule', () => {
             KeycloakExternalDataCoreController,
         );
         expect(coreModule.get(UserExternaldataService, { strict: true })).toBeInstanceOf(UserExternaldataService);
-        expect(coreModule.get(PersonExternalDataRepo, { strict: true })).toBeInstanceOf(PersonExternalDataRepo);
-        expect(coreModule.get(PersonenkontextExternalDataRepo, { strict: true })).toBeInstanceOf(
-            PersonenkontextExternalDataRepo,
+        expect(coreModule.get(PersonExternalReadRepo, { strict: true })).toBeInstanceOf(PersonExternalReadRepo);
+        expect(coreModule.get(PersonenkontextExternalReadRepo, { strict: true })).toBeInstanceOf(
+            PersonenkontextExternalReadRepo,
         );
         expect(coreModule.get(EmailResolverService, { strict: true })).toBeInstanceOf(EmailResolverService);
     });

@@ -16,11 +16,11 @@ import { ValidationExceptionFilter } from '../../../shared/filter/validation-exc
 import { Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
+import { PersonExternalReadRepo } from '../../person/persistence/person-external-read.repo.js';
 import {
     type ExternalPkData,
-    PersonenkontextExternalDataRepo,
-} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
+    PersonenkontextExternalReadRepo,
+} from '../../personenkontext/persistence/personenkontext-external-read.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { ServiceProvider } from '../../service-provider/domain/service-provider.js';
 import { UserExternaldataService } from '../domain/user-externaldata.service.js';
@@ -31,8 +31,8 @@ import { KeycloakInternalController } from './keycloakinternal.controller.js';
 describe('KeycloakInternalController', () => {
     let module: TestingModule;
     let keycloakinternalController: KeycloakInternalController;
-    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalDataRepo>;
-    let personRepoMock: DeepMocked<PersonExternalDataRepo>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalReadRepo>;
+    let personRepoMock: DeepMocked<PersonExternalReadRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
 
     beforeAll(async () => {
@@ -41,8 +41,8 @@ describe('KeycloakInternalController', () => {
             providers: [
                 KeycloakInternalController,
                 UserExternaldataService,
-                { provide: PersonExternalDataRepo, useValue: createMock(PersonExternalDataRepo) },
-                { provide: PersonenkontextExternalDataRepo, useValue: createMock(PersonenkontextExternalDataRepo) },
+                { provide: PersonExternalReadRepo, useValue: createMock(PersonExternalReadRepo) },
+                { provide: PersonenkontextExternalReadRepo, useValue: createMock(PersonenkontextExternalReadRepo) },
                 { provide: EmailResolverService, useValue: createMock(EmailResolverService) },
                 ExternalDataCacheInterceptor,
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
@@ -58,8 +58,8 @@ describe('KeycloakInternalController', () => {
         await DatabaseTestModule.setupDatabase(module.get(MikroORM));
 
         keycloakinternalController = module.get(KeycloakInternalController);
-        personenkontextRepoMock = module.get(PersonenkontextExternalDataRepo);
-        personRepoMock = module.get(PersonExternalDataRepo);
+        personenkontextRepoMock = module.get(PersonenkontextExternalReadRepo);
+        personRepoMock = module.get(PersonExternalReadRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
     });
 

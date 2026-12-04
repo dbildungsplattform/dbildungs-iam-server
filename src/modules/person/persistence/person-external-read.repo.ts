@@ -10,7 +10,7 @@ import { mapEntityToAggregate } from './person.repository.js';
  * Depends only on the EntityManager, so it can be used without the full Person module.
  */
 @Injectable()
-export class PersonExternalDataRepo {
+export class PersonExternalReadRepo {
     public constructor(private readonly em: EntityManager) {}
 
     public async findByKeycloakUserId(keycloakUserId: string): Promise<Option<Person<true>>> {

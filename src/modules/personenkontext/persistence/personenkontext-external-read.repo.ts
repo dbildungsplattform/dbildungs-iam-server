@@ -39,7 +39,7 @@ type ExternalPkDataLoaded = Loaded<
  * Depends only on the EntityManager, so it can be used without the full Personenkontext module.
  */
 @Injectable()
-export class PersonenkontextExternalDataRepo {
+export class PersonenkontextExternalReadRepo {
     public constructor(private readonly em: EntityManager) {}
 
     public async findExternalPkData(personId: PersonID): Promise<ExternalPkData[]> {
