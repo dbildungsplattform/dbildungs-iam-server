@@ -1,16 +1,14 @@
 import { Test, type TestingModule } from '@nestjs/testing';
 
 import { createMock, type DeepMocked } from '../../../../../../test/utils/createMock.js';
-import { DoFactory } from '../../../../../../test/utils/do-factory.js';
 import { type DomainError, SchulconnexPushError } from '../../../../../shared/error/index.js';
 import { EmailAddressStatus } from '../../../../email/domain/email-address.js';
 import { UserLock } from '../../../../keycloak-administration/domain/user-lock.js';
-import { type PersonEmailResponse } from '../../../../person/api/person-email-response.js';
-import { type Person } from '../../../../person/domain/person.js';
-import { type KontextWithOrgaAndRolle } from '../../../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+import { OrganisationsTyp } from '../../../../organisation/domain/organisation.enums.js';
 import { RollenArt } from '../../../../rolle/domain/rolle.enums.js';
 import { SchulconnexPushRegistry } from '../../domain/schulconnex-push-registry.js';
 import { SchulconnexPushApiClient } from '../technical/schulconnex-push-api.client.js';
+import { type SchulconnexPushPersonDto, type SchulconnexPushPersonenkontextDto } from './schulconnex-push.dto.js';
 import { SchulconnexPushAdapter } from './schulconnex-push.adapter.js';
 
 describe('SchulconnexPushAdapter', () => {
@@ -30,7 +28,10 @@ describe('SchulconnexPushAdapter', () => {
         module = await Test.createTestingModule({
             providers: [
                 SchulconnexPushAdapter,
-                { provide: SchulconnexPushApiClient, useValue: createMock(SchulconnexPushApiClient) },
+                {
+                    provide: SchulconnexPushApiClient,
+                    useValue: createMock(SchulconnexPushApiClient),
+                },
             ],
         }).compile();
 
@@ -48,22 +49,35 @@ describe('SchulconnexPushAdapter', () => {
 
     describe('upsertPerson', () => {
         it('should map the person and delegate to the client', async () => {
-            const person: Person<true> = DoFactory.createPerson(true, { vorname: 'Anna', familienname: 'Test' });
-            clientMock.upsertPerson.mockResolvedValueOnce({ ok: true, value: undefined });
+            const person: SchulconnexPushPersonDto = {
+                id: 'person-1',
+                vorname: 'Anna',
+                familienname: 'Test',
+            };
+            clientMock.upsertPerson.mockResolvedValueOnce({
+                ok: true,
+                value: undefined,
+            });
 
             const result: Result<void, unknown> = await sut.upsertPerson(registry, person);
 
             expect(result.ok).toBe(true);
             expect(clientMock.upsertPerson).toHaveBeenCalledWith(registry, person.id, expect.anything());
             expect(clientMock.upsertPerson.mock.calls[0]?.[2]).toMatchObject({
-                name: { familienname: 'Test', vorname: 'Anna' },
+                name: {
+                    familienname: 'Test',
+                    vorname: 'Anna',
+                },
             });
         });
     });
 
     describe('deletePerson', () => {
         it('should delegate to the client and return its result', async () => {
-            const error: Result<void, DomainError> = { ok: false, error: new SchulconnexPushError('failed') };
+            const error: Result<void, DomainError> = {
+                ok: false,
+                error: new SchulconnexPushError('failed'),
+            };
             clientMock.deletePerson.mockResolvedValueOnce(error);
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
@@ -75,15 +89,29 @@ describe('SchulconnexPushAdapter', () => {
 
     describe('upsertPersonenkontext', () => {
         it('should map the kontext and delegate to the client', async () => {
-            const kontext: KontextWithOrgaAndRolle = {
-                personenkontext: DoFactory.createPersonenkontext(true, { id: 'kontext-1', personId: 'person-1' }),
-                organisation: DoFactory.createOrganisation(true, { id: 'schule-1', kennung: '123456', name: 'Schule' }),
-                rolle: DoFactory.createRolle(true, { id: 'rolle-1', rollenart: RollenArt.LEHR }),
+            const kontext: SchulconnexPushPersonenkontextDto = {
+                id: 'kontext-1',
+                personId: 'person-1',
+                rolleId: 'rolle-1',
+                rolle: RollenArt.LEHR,
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Schule',
+                    typ: OrganisationsTyp.SCHULE,
+                },
+                userLocks: [],
+                email: {
+                    address: 'anna@example.org',
+                    status: EmailAddressStatus.ENABLED,
+                },
             };
-            const email: PersonEmailResponse = { address: 'anna@example.org', status: EmailAddressStatus.ENABLED };
-            clientMock.upsertPersonenkontext.mockResolvedValueOnce({ ok: true, value: undefined });
+            clientMock.upsertPersonenkontext.mockResolvedValueOnce({
+                ok: true,
+                value: undefined,
+            });
 
-            const result: Result<void, unknown> = await sut.upsertPersonenkontext(registry, kontext, [], email);
+            const result: Result<void, unknown> = await sut.upsertPersonenkontext(registry, kontext);
 
             expect(result.ok).toBe(true);
             expect(clientMock.upsertPersonenkontext).toHaveBeenCalledWith(
@@ -93,7 +121,12 @@ describe('SchulconnexPushAdapter', () => {
                     id: 'kontext-1',
                     rolle: 'Lehr',
                     spshRolleId: 'rolle-1',
-                    erreichbarkeiten: [{ typ: 'E-Mail', kennung: 'anna@example.org' }],
+                    erreichbarkeiten: [
+                        {
+                            typ: 'E-Mail',
+                            kennung: 'anna@example.org',
+                        },
+                    ],
                     personenstatus: 'Aktiv',
                     gruppen: [],
                 }),
@@ -101,26 +134,44 @@ describe('SchulconnexPushAdapter', () => {
         });
 
         it('should pass user locks and a missing email to the mapper', async () => {
-            const kontext: KontextWithOrgaAndRolle = {
-                personenkontext: DoFactory.createPersonenkontext(true, { id: 'kontext-1', personId: 'person-1' }),
-                organisation: DoFactory.createOrganisation(true),
-                rolle: DoFactory.createRolle(true, { rollenart: RollenArt.LERN }),
+            const kontext: SchulconnexPushPersonenkontextDto = {
+                id: 'kontext-1',
+                personId: 'person-1',
+                rolleId: 'rolle-1',
+                rolle: RollenArt.LERN,
+                organisation: {
+                    id: 'schule-1',
+                    kennung: '123456',
+                    name: 'Schule',
+                    typ: OrganisationsTyp.SCHULE,
+                },
+                userLocks: [createMock(UserLock)],
+                email: undefined,
             };
-            clientMock.upsertPersonenkontext.mockResolvedValueOnce({ ok: true, value: undefined });
+            clientMock.upsertPersonenkontext.mockResolvedValueOnce({
+                ok: true,
+                value: undefined,
+            });
 
-            await sut.upsertPersonenkontext(registry, kontext, [createMock(UserLock)], null);
+            await sut.upsertPersonenkontext(registry, kontext);
 
             expect(clientMock.upsertPersonenkontext).toHaveBeenCalledWith(
                 registry,
                 'person-1',
-                expect.objectContaining({ erreichbarkeiten: [], personenstatus: undefined }),
+                expect.objectContaining({
+                    erreichbarkeiten: [],
+                    personenstatus: undefined,
+                }),
             );
         });
     });
 
     describe('deletePersonenkontext', () => {
         it('should delegate to the client', async () => {
-            clientMock.deletePersonenkontext.mockResolvedValueOnce({ ok: true, value: undefined });
+            clientMock.deletePersonenkontext.mockResolvedValueOnce({
+                ok: true,
+                value: undefined,
+            });
 
             const result: Result<void, unknown> = await sut.deletePersonenkontext(registry, 'person-1', 'kontext-1');
 
