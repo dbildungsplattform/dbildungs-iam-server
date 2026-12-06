@@ -16,7 +16,6 @@ import { CreateOrganisationBodyParams } from './create-organisation.body.params.
 import { type FindOrganisationQueryParams } from './find-organisation-query.param.js';
 import { OrganisationByIdBodyParams } from './organisation-by-id.body.params.js';
 import { OrganisationByIdParams } from './organisation-by-id.params.js';
-import { OrganisationByNameBodyParams } from './organisation-by-name.body.params.js';
 import { OrganisationController } from './organisation.controller.js';
 import { OrganisationResponse } from './organisation.response.js';
 import { type OrganisationResponseLegacy } from './organisation.response.legacy.js';
@@ -33,7 +32,6 @@ import { OrganisationsbeziehungsTyp } from '../domain/organisationsbeziehungs-ty
 import { OrganisationHasChildrenError } from '../organisation-delete/errors/organisation-has-children.error.js';
 import { OrganisationDeleteService } from '../organisation-delete/organisation-delete.service.js';
 import { KennungForOrganisationWithTrailingSpaceError } from '../specification/error/kennung-with-trailing-space.error.js';
-import { CommonCreateUpdateOrganisationBodyParams } from './common-create-update.body.params.js';
 import { CreateOrganisationsbeziehungBodyParams } from './create-organisationsbeziehung.body.params.js';
 import { DeleteOrganisationsbeziehungBodyParams } from './delete-organisationsbeziehung.body.params.js';
 import { OrganisationByNameQueryParams } from './organisation-by-name.query.js';
@@ -115,8 +113,7 @@ describe('OrganisationController', () => {
     describe('createOrganisation', () => {
         describe('when usecase returns a DTO', () => {
             it('should not throw an error', async () => {
-                // using super class her for coverage of super class
-                const params: CreateOrganisationBodyParams = new CommonCreateUpdateOrganisationBodyParams();
+                const params: CreateOrganisationBodyParams = new CreateOrganisationBodyParams();
                 Object.assign(params, {
                     kennung: faker.lorem.word(),
                     name: faker.lorem.word(),
@@ -359,12 +356,8 @@ describe('OrganisationController', () => {
                 expect(organisationServiceMock.updateOrganisation).toHaveBeenCalledExactlyOnceWith(
                     {
                         id: params.organisationId,
-                        administriertVon: body.administriertVon,
-                        zugehoerigZu: body.zugehoerigZu,
                         name: body.name,
-                        namensergaenzung: body.namensergaenzung,
-                        kuerzel: body.kuerzel,
-                        traegerschaft: body.traegerschaft,
+                        version: body.version,
                         emailAdress: body.emailAdress,
                     },
                     permissionsMock,
@@ -456,14 +449,7 @@ describe('OrganisationController', () => {
             };
 
             const body: UpdateOrganisationBodyParams = {
-                kennung: faker.lorem.word(),
                 name: faker.lorem.word(),
-                namensergaenzung: faker.lorem.word(),
-                kuerzel: faker.lorem.word(),
-                typ: OrganisationsTyp.SCHULE,
-                traegerschaft: Traegerschaft.SONSTIGE,
-                administriertVon: faker.lorem.word(),
-                zugehoerigZu: faker.lorem.word(),
             };
             organisationServiceMock.updateOrganisation.mockResolvedValueOnce({
                 ok: false,
@@ -847,180 +833,6 @@ describe('OrganisationController', () => {
                 ).rejects.toBeInstanceOf(EntityNotFoundError);
 
                 expect(organisationServiceMock.setZugehoerigZu).toHaveBeenCalledTimes(1);
-            });
-        });
-    });
-
-    describe('updateOrganisationName', () => {
-        describe('when usecase succeeds', () => {
-            it('should not throw an error', async () => {
-                const oeffentlich: Organisation<true, false> = Organisation.construct(
-                    faker.string.uuid(),
-                    faker.date.past(),
-                    faker.date.recent(),
-                    faker.number.int(),
-                    'Öffentliche Schulen Land Schleswig-Holstein',
-                    OrganisationsTyp.ROOT,
-                    undefined,
-                    faker.string.uuid(),
-                    faker.string.uuid(),
-                    faker.string.numeric(),
-                    faker.lorem.word(),
-                    faker.string.uuid(),
-                    undefined,
-                );
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(oeffentlich);
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).resolves.not.toThrow();
-            });
-        });
-
-        describe('when user is missing permissions', () => {
-            it('should throw a domain error', async () => {
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(false);
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).rejects.toBeInstanceOf(MissingPermissionsError);
-            });
-        });
-
-        describe('when usecase returns a OrganisationSpecificationError', () => {
-            it('should throw a HttpException', async () => {
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(
-                    new NameRequiredForKlasseError(),
-                );
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).rejects.toThrow(NameRequiredForKlasseError);
-            });
-        });
-
-        describe('when usecase returns a domain error', () => {
-            it('should throw a domain error', async () => {
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(new EntityNotFoundError());
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).rejects.toBeInstanceOf(EntityNotFoundError);
-            });
-        });
-    });
-
-    describe('updateOrganisationName', () => {
-        describe('when usecase succeeds', () => {
-            it('should not throw an error', async () => {
-                const oeffentlich: Organisation<true, false> = Organisation.construct(
-                    faker.string.uuid(),
-                    faker.date.past(),
-                    faker.date.recent(),
-                    faker.number.int(),
-                    'Öffentliche Schulen Land Schleswig-Holstein',
-                    OrganisationsTyp.ROOT,
-                    undefined,
-                    faker.string.uuid(),
-                    faker.string.uuid(),
-                    faker.string.numeric(),
-                    faker.lorem.word(),
-                    faker.string.uuid(),
-                    undefined,
-                );
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(oeffentlich);
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).resolves.not.toThrow();
-            });
-        });
-
-        describe('when usecase returns a OrganisationSpecificationError', () => {
-            it('should throw a HttpException', async () => {
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(
-                    new NameRequiredForKlasseError(),
-                );
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).rejects.toThrow(NameRequiredForKlasseError);
-            });
-        });
-
-        describe('when usecase returns a domain error', () => {
-            it('should throw a domain error', async () => {
-                const params: OrganisationByIdParams = {
-                    organisationId: faker.string.uuid(),
-                };
-                const body: OrganisationByNameBodyParams = new OrganisationByNameBodyParams();
-                Object.assign(body, {
-                    name: faker.company.name(),
-                    version: faker.number.int(),
-                });
-                permissionsMock.hasSystemrechtAtOrganisation.mockResolvedValueOnce(true);
-
-                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(new EntityNotFoundError());
-
-                await expect(
-                    organisationController.updateOrganisationName(params, body, permissionsMock),
-                ).rejects.toBeInstanceOf(EntityNotFoundError);
             });
         });
     });
