@@ -210,25 +210,41 @@ export class OrganisationService {
             return { ok: false, error: new EmailAdressOnOrganisationTypError() };
         }
         if (organisationDo.typ === OrganisationsTyp.KLASSE || organisationDo.typ === OrganisationsTyp.TRAEGER) {
-            if (updateData.name === undefined) {
-                return { ok: false, error: new EntityCouldNotBeUpdated('Organisation', organisationDo.id) };
-            }
-            if (organisationDo.typ === OrganisationsTyp.KLASSE) {
-                if (!NameValidator.hasLetterOrNumber(updateData.name)) {
-                    return { ok: false, error: new KlasseWithoutNumberOrLetterError() };
-                }
-                if (!(await new KlasseNurVonSchuleAdministriert(this.organisationRepo).isSatisfiedBy(organisationDo))) {
-                    return { ok: false, error: new KlasseNurVonSchuleAdministriertError(organisationDo.id) };
-                }
-            }
-            const renamed: Organisation<true> | DomainError = await this.organisationRepo.updateOrganisationName(
-                organisationDo.id,
-                updateData.name,
-                updateData.version ?? organisationDo.version,
-                permissions,
-            );
-            return renamed instanceof DomainError ? { ok: false, error: renamed } : { ok: true, value: renamed };
+            return this.renameKlasseOrTraeger(organisationDo, updateData, permissions);
         }
+        return this.updateOrganisationDetails(organisationDo, updateData, permissions);
+    }
+
+    private async renameKlasseOrTraeger(
+        organisationDo: Organisation<true>,
+        updateData: UpdateOrganisationData,
+        permissions: IPersonPermissions,
+    ): Promise<Result<Organisation<true>, DomainError>> {
+        if (updateData.name === undefined) {
+            return { ok: false, error: new EntityCouldNotBeUpdated('Organisation', organisationDo.id) };
+        }
+        if (organisationDo.typ === OrganisationsTyp.KLASSE) {
+            if (!NameValidator.hasLetterOrNumber(updateData.name)) {
+                return { ok: false, error: new KlasseWithoutNumberOrLetterError() };
+            }
+            if (!(await new KlasseNurVonSchuleAdministriert(this.organisationRepo).isSatisfiedBy(organisationDo))) {
+                return { ok: false, error: new KlasseNurVonSchuleAdministriertError(organisationDo.id) };
+            }
+        }
+        const renamed: Organisation<true> | DomainError = await this.organisationRepo.updateOrganisationName(
+            organisationDo.id,
+            updateData.name,
+            updateData.version ?? organisationDo.version,
+            permissions,
+        );
+        return renamed instanceof DomainError ? { ok: false, error: renamed } : { ok: true, value: renamed };
+    }
+
+    private async updateOrganisationDetails(
+        organisationDo: Organisation<true>,
+        updateData: UpdateOrganisationData,
+        permissions: IPersonPermissions,
+    ): Promise<Result<Organisation<true>, DomainError>> {
         if (updateData.name !== undefined) {
             organisationDo.name = updateData.name;
         }
