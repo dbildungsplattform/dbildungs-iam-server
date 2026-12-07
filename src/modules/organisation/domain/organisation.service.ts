@@ -111,34 +111,7 @@ export class OrganisationService {
         }
     }
 
-    private async logUpdate(
-        permissions: IPersonPermissions,
-        organisation: Organisation<boolean>,
-        error?: Error,
-    ): Promise<void> {
-        if (organisation.typ === OrganisationsTyp.KLASSE) {
-            if (organisation.zugehoerigZu) {
-                const school: Option<Organisation<true>> = await this.organisationRepo.findById(
-                    organisation.zugehoerigZu,
-                );
-                let schoolName: string = 'SCHOOL_NOT_FOUND';
-                if (school) {
-                    if (school.name) {
-                        schoolName = school.name;
-                    }
-                }
-
-                if (error) {
-                    this.logger.error(
-                        `Admin: ${permissions.personFields.id}) hat versucht eine Klasse ${organisation.name} (${schoolName}) zu verändern. Fehler: ${error.message}`,
-                    );
-                } else {
-                    this.logger.info(
-                        `Admin: ${permissions.personFields.id}) hat eine Klasse geändert: ${organisation.name} (${schoolName}).`,
-                    );
-                }
-            }
-        }
+    private logSchoolUpdate(permissions: IPersonPermissions, organisation: Organisation<boolean>, error?: Error): void {
         if (organisation.typ === OrganisationsTyp.SCHULE) {
             if (error) {
                 this.logger.error(
@@ -269,44 +242,44 @@ export class OrganisationService {
 
         const cycleError: DomainError | undefined = await this.validateOrganisationCycles(organisationDo);
         if (cycleError) {
-            await this.logUpdate(permissions, organisationDo, cycleError);
+            this.logSchoolUpdate(permissions, organisationDo, cycleError);
             return { ok: false, error: cycleError };
         }
 
         const referenceError: DomainError | undefined = await this.validateOrganisationReferences(organisationDo);
         if (referenceError) {
-            await this.logUpdate(permissions, organisationDo, referenceError);
+            this.logSchoolUpdate(permissions, organisationDo, referenceError);
             return { ok: false, error: referenceError };
         }
 
         const validationError: DomainError | undefined = await this.validateOrganisation(organisationDo);
         if (validationError) {
-            await this.logUpdate(permissions, organisationDo, validationError);
+            this.logSchoolUpdate(permissions, organisationDo, validationError);
             return { ok: false, error: validationError };
         }
 
         const schulSpecificationsError: DomainError | undefined =
             await this.validateSchulSpecifications(organisationDo);
         if (schulSpecificationsError) {
-            await this.logUpdate(permissions, organisationDo, schulSpecificationsError);
+            this.logSchoolUpdate(permissions, organisationDo, schulSpecificationsError);
             return { ok: false, error: schulSpecificationsError };
         }
 
         const behoerdenResult: Result<void, DomainError> = await this.validateBehoerdenSpecifications(organisationDo);
         if (!behoerdenResult.ok) {
-            await this.logUpdate(permissions, organisationDo, behoerdenResult.error);
+            this.logSchoolUpdate(permissions, organisationDo, behoerdenResult.error);
             return { ok: false, error: behoerdenResult.error };
         }
 
         const organisation: Organisation<true> | OrganisationSpecificationError =
             await this.organisationRepo.save(organisationDo);
         if (organisation instanceof Organisation) {
-            await this.logUpdate(permissions, organisation);
+            this.logSchoolUpdate(permissions, organisation);
             return { ok: true, value: organisation };
         }
 
         const error: DomainError = new EntityCouldNotBeUpdated(`Organization could not be updated`, organisationDo.id);
-        await this.logUpdate(permissions, organisationDo, error);
+        this.logSchoolUpdate(permissions, organisationDo, error);
         return {
             ok: false,
             error: error,
