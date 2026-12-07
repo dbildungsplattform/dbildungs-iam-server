@@ -28,6 +28,7 @@ import { EmailAddressStatus } from '../../../email/domain/email-address.js';
 import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
+import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
 import { PersonEmailResponse } from '../../../person/api/person-email-response.js';
 import { Person } from '../../../person/domain/person.js';
 import { PersonRepository } from '../../../person/persistence/person.repository.js';
@@ -125,8 +126,12 @@ export class SchulconnexPushHandler {
             const upsert: PersonenkontextID[] = event.newKontexte
                 .filter((kontext: PersonenkontextEventKontextData) => !kontext.serviceProviderIds || grants(kontext))
                 .map((kontext: PersonenkontextEventKontextData) => kontext.id);
+            // Klassen are never pushed, so their removal must not cause deletions either
             const removed: PersonenkontextID[] = event.removedKontexte
-                .filter(grants)
+                .filter(
+                    (kontext: PersonenkontextEventKontextData) =>
+                        kontext.orgaTyp !== OrganisationsTyp.KLASSE && grants(kontext),
+                )
                 .map((kontext: PersonenkontextEventKontextData) => kontext.id);
 
             if (upsert.length > 0 || removed.length > 0) {

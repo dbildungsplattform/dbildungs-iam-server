@@ -300,6 +300,40 @@ describe('SchulconnexPushHandler', () => {
             expectNoPush();
         });
 
+        it('should not delete removed Klasse contexts or the person, as Klassen are never pushed', async () => {
+            const klasseKontext: PersonenkontextEventKontextData = {
+                ...createKontextData('klasse-kontext'),
+                orgaTyp: OrganisationsTyp.KLASSE,
+            };
+
+            const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(
+                createUpdatedEvent([], [klasseKontext]),
+            );
+
+            expect(result).toEqual(Ok());
+            expect(personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle).not.toHaveBeenCalled();
+            expectNoPush();
+        });
+
+        it('should only delete the removed non-Klasse contexts', async () => {
+            const klasseKontext: PersonenkontextEventKontextData = {
+                ...createKontextData('klasse-kontext'),
+                orgaTyp: OrganisationsTyp.KLASSE,
+            };
+
+            const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(
+                createUpdatedEvent([], [createKontextData(kontext.personenkontext.id), klasseKontext]),
+            );
+
+            expect(result).toEqual(Ok());
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                registry,
+                personId,
+                kontext.personenkontext.id,
+            );
+            expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, personId);
+        });
+
         it('should not delete a removed context that grants access again', async () => {
             mockCurrent(kontext);
 
