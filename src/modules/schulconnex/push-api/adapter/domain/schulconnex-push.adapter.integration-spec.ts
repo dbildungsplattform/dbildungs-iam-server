@@ -1,9 +1,11 @@
 import { faker } from '@faker-js/faker';
 import { EntityManager, MikroORM } from '@mikro-orm/core';
-import { HttpModule } from '@nestjs/axios';
+import { HttpModule, HttpService } from '@nestjs/axios';
 import { Test, type TestingModule } from '@nestjs/testing';
+import { type AxiosResponse } from 'axios';
+import { of } from 'rxjs';
+import { type MockInstance } from 'vitest';
 
-import { DoFactory } from '../../../../../../test/utils/do-factory.js';
 import {
     ConfigTestModule,
     DatabaseTestModule,
@@ -12,9 +14,7 @@ import {
 } from '../../../../../../test/utils/index.js';
 import { createAndPersistServiceProvider } from '../../../../../../test/utils/service-provider-test-helper.js';
 import { EmailAddressStatus } from '../../../../email/domain/email-address.js';
-import { type PersonEmailResponse } from '../../../../person/api/person-email-response.js';
-import { type Person } from '../../../../person/domain/person.js';
-import { type KontextWithOrgaAndRolle } from '../../../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+import { OrganisationsTyp } from '../../../../organisation/domain/organisation.enums.js';
 import { RollenArt } from '../../../../rolle/domain/rolle.enums.js';
 import { type ServiceProvider } from '../../../../service-provider/domain/service-provider.js';
 import { ServiceProviderEntity } from '../../../../service-provider/repo/service-provider.entity.js';
@@ -26,6 +26,7 @@ import {
     type RecordedPushApiRequest,
 } from '../../testing/schulconnex-push-api-test-server.js';
 import { SchulconnexPushApiClient } from '../technical/schulconnex-push-api.client.js';
+import { type SchulconnexPushPersonDto, type SchulconnexPushPersonenkontextDto } from './schulconnex-push.dto.js';
 import { SchulconnexPushAdapter } from './schulconnex-push.adapter.js';
 
 describe('SchulconnexPushAdapter', () => {
@@ -35,6 +36,7 @@ describe('SchulconnexPushAdapter', () => {
     let orm: MikroORM;
     let em: EntityManager;
     let server: SchulconnexPushApiTestServer;
+    let requestSpy: MockInstance<HttpService['request']>;
 
     beforeAll(async () => {
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
@@ -50,6 +52,7 @@ describe('SchulconnexPushAdapter', () => {
             ],
             providers: [SchulconnexPushAdapter, SchulconnexPushApiClient, SchulconnexPushRegistryRepo],
         }).compile();
+
         sut = module.get(SchulconnexPushAdapter);
         registryRepo = module.get(SchulconnexPushRegistryRepo);
         orm = module.get(MikroORM);
@@ -68,6 +71,13 @@ describe('SchulconnexPushAdapter', () => {
     beforeEach(async () => {
         server.clearRequests();
         await em.nativeDelete(SchulconnexPushRegistryEntity, {});
+        requestSpy = vi
+            .spyOn(module.get(HttpService), 'request')
+            .mockReturnValueOnce(of({ data: { access_token: 'test-token' } } as AxiosResponse));
+    });
+
+    afterEach(() => {
+        requestSpy?.mockRestore();
     });
 
     async function persistRegistryPointingToTestServer(): Promise<SchulconnexPushRegistryEntity> {
@@ -75,6 +85,9 @@ describe('SchulconnexPushAdapter', () => {
         const entity: SchulconnexPushRegistryEntity = em.create(SchulconnexPushRegistryEntity, {
             serviceProvider: em.getReference(ServiceProviderEntity, serviceProvider.id),
             baseUrl: server.url,
+            oidcTokenEndpoint: 'https://oidc.example.org/token',
+            oidcClientId: 'test-client-id',
+            oidcClientSecretRef: 'EXAMPLE_PROVIDER',
         });
         await em.persist(entity).flush();
 
@@ -101,7 +114,11 @@ describe('SchulconnexPushAdapter', () => {
     describe('upsertPerson', () => {
         it('should push the person to the testserver fetched from the registry', async () => {
             const registry: SchulconnexPushRegistry<true> = await fetchRegistry();
-            const person: Person<true> = DoFactory.createPerson(true, { vorname: 'Anna', familienname: 'Test' });
+            const person: SchulconnexPushPersonDto = {
+                id: faker.string.uuid(),
+                vorname: 'Anna',
+                familienname: 'Test',
+            };
 
             const result: Result<void, unknown> = await sut.upsertPerson(registry, person);
 
@@ -111,7 +128,10 @@ describe('SchulconnexPushAdapter', () => {
             expect(request.path).toBe(`/v1/personen/${person.id}`);
             expect(request.body).toEqual({
                 referrer: person.id,
-                name: { familienname: 'Test', vorname: 'Anna' },
+                name: {
+                    familienname: 'Test',
+                    vorname: 'Anna',
+                },
             });
         });
     });
@@ -138,14 +158,26 @@ describe('SchulconnexPushAdapter', () => {
             const kontextId: string = faker.string.uuid();
             const rolleId: string = faker.string.uuid();
             const orgaId: string = faker.string.uuid();
-            const kontext: KontextWithOrgaAndRolle = {
-                personenkontext: DoFactory.createPersonenkontext(true, { id: kontextId, personId }),
-                organisation: DoFactory.createOrganisation(true, { id: orgaId, kennung: '123456', name: 'Schule' }),
-                rolle: DoFactory.createRolle(true, { id: rolleId, rollenart: RollenArt.LEHR }),
-            };
-            const email: PersonEmailResponse = { address: 'anna@example.org', status: EmailAddressStatus.ENABLED };
 
-            const result: Result<void, unknown> = await sut.upsertPersonenkontext(registry, kontext, [], email);
+            const kontext: SchulconnexPushPersonenkontextDto = {
+                id: kontextId,
+                personId,
+                rolleId,
+                rolle: RollenArt.LEHR,
+                organisation: {
+                    id: orgaId,
+                    kennung: '123456',
+                    name: 'Schule',
+                    typ: OrganisationsTyp.SCHULE,
+                },
+                userLocks: [],
+                email: {
+                    address: 'anna@example.org',
+                    status: EmailAddressStatus.ENABLED,
+                },
+            };
+
+            const result: Result<void, unknown> = await sut.upsertPersonenkontext(registry, kontext);
 
             expect(result.ok).toBe(true);
             const request: RecordedPushApiRequest = singleRequest();
@@ -155,9 +187,18 @@ describe('SchulconnexPushAdapter', () => {
                 referrer: kontextId,
                 rolle: 'Lehr',
                 spshRolleId: rolleId,
-                erreichbarkeiten: [{ typ: 'E-Mail', kennung: 'anna@example.org' }],
+                erreichbarkeiten: [
+                    {
+                        typ: 'E-Mail',
+                        kennung: 'anna@example.org',
+                    },
+                ],
                 personenstatus: 'Aktiv',
-                organisation: { id: orgaId, kennung: '123456', name: 'Schule' },
+                organisation: {
+                    id: orgaId,
+                    kennung: '123456',
+                    name: 'Schule',
+                },
             });
         });
     });

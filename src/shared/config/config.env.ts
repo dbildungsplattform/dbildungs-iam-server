@@ -42,6 +42,19 @@ export type Config = {
     SCHULCONNEX: Partial<SchulconnexConfig>;
 };
 
+const PUSH_OIDC_SECRET_PREFIX: string = 'SCHULCONNEX_PUSH_OIDC_SECRET_';
+
+function readPushOidcClientSecrets(): Record<string, string> | undefined {
+    const secrets: [string, string][] = [];
+    for (const [key, value] of Object.entries(process.env)) {
+        if (key.startsWith(PUSH_OIDC_SECRET_PREFIX) && value !== undefined) {
+            secrets.push([key.slice(PUSH_OIDC_SECRET_PREFIX.length), value]);
+        }
+    }
+
+    return secrets.length > 0 ? Object.fromEntries(secrets) : undefined;
+}
+
 export default (): Config => ({
     DB: {
         DB_NAME: process.env['DB_NAME'],
@@ -169,5 +182,6 @@ export default (): Config => ({
         PUSH_MAX_ATTEMPTS: envToOptionalInteger('SCHULCONNEX_PUSH_MAX_ATTEMPTS'),
         PUSH_RETRY_DELAY_MS: envToOptionalInteger('SCHULCONNEX_PUSH_RETRY_DELAY_MS'),
         PUSH_REQUEST_TIMEOUT_MS: envToOptionalInteger('SCHULCONNEX_PUSH_REQUEST_TIMEOUT_MS'),
+        PUSH_OIDC_CLIENT_SECRETS: readPushOidcClientSecrets(),
     },
 });

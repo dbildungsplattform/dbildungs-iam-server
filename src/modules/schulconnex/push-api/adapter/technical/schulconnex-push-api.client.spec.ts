@@ -1,6 +1,6 @@
 import { HttpModule, HttpService } from '@nestjs/axios';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { AxiosError, type AxiosResponse } from 'axios';
+import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { of, throwError } from 'rxjs';
 import { createServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -24,8 +24,17 @@ import {
 } from '../../testing/schulconnex-push-api-test-server.js';
 import { SchulconnexPushApiClient } from './schulconnex-push-api.client.js';
 
-function createRegistry(baseUrl: string): SchulconnexPushRegistry<true> {
-    return SchulconnexPushRegistry.construct('registry-1', new Date(), new Date(), 'service-provider-1', baseUrl);
+function createRegistry(baseUrl: string, secretRef: string = 'EXAMPLE_PROVIDER'): SchulconnexPushRegistry<true> {
+    return SchulconnexPushRegistry.construct(
+        'registry-1',
+        new Date(),
+        new Date(),
+        'service-provider-1',
+        baseUrl,
+        'https://oidc.example.de/token',
+        'test-client-id',
+        secretRef,
+    );
 }
 
 function createKontext(overrides: Partial<PersonInfoKontextDtoV2> = {}): PersonInfoKontextDtoV2 {
@@ -64,6 +73,7 @@ describe('SchulconnexPushApiClient', () => {
     let loggerMock: ClassLogger;
     let server: SchulconnexPushApiTestServer;
     let registry: SchulconnexPushRegistry<true>;
+    let requestSpy: MockInstance<HttpService['request']>;
 
     beforeAll(async () => {
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
@@ -89,9 +99,13 @@ describe('SchulconnexPushApiClient', () => {
 
     beforeEach(() => {
         server.clearRequests();
+        requestSpy = vi
+            .spyOn(httpService, 'request')
+            .mockReturnValueOnce(of({ data: { access_token: 'test-token' } } as AxiosResponse));
     });
 
     afterEach(() => {
+        vi.clearAllMocks();
         vi.restoreAllMocks();
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
     });
@@ -102,6 +116,38 @@ describe('SchulconnexPushApiClient', () => {
 
         return requests[0] as RecordedPushApiRequest;
     }
+
+    describe('OIDC client secrets', () => {
+        it('should use the client secret from config for the registry reference', async () => {
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expect(result.ok).toBe(true);
+            expect(requestSpy).toHaveBeenNthCalledWith(
+                1,
+                expect.objectContaining({
+                    method: 'POST',
+                    url: 'https://oidc.example.de/token',
+                    data: 'client_id=test-client-id&client_secret=test-client-secret&grant_type=client_credentials',
+                }),
+            );
+            expect(singleRequest().headers['authorization']).toBe('Bearer test-token');
+        });
+
+        it.each([
+            ['', 'Missing OIDC configuration'],
+            ['invalid-ref', 'Invalid OIDC client secret reference'],
+            ['UNKNOWN_PROVIDER', 'OIDC client secret not configured'],
+        ])('should reject OIDC secret reference %j', async (secretRef: string, message: string) => {
+            const result: Result<void, unknown> = await sut.deletePerson(
+                createRegistry(server.url, secretRef),
+                'person-1',
+            );
+
+            expectPushError(result);
+            expect(result).toHaveProperty('error.message', `${message} for registry registry-1`);
+            expect(requestSpy).not.toHaveBeenCalled();
+        });
+    });
 
     describe('upsertPerson', () => {
         it('should PUT the person with the person id as referrer', async () => {
@@ -221,16 +267,43 @@ describe('SchulconnexPushApiClient', () => {
     });
 
     describe('error handling', () => {
+        it('should return the token request error without sending the push request', async () => {
+            requestSpy.mockReset().mockReturnValue(throwError(() => createAxiosError(401)));
+
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expectPushError(result);
+            expect(result).toHaveProperty('error.message', 'OIDC token request failed (HTTP 401)');
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it('should reject a malformed access token without sending the push request', async () => {
+            requestSpy.mockReset().mockReturnValue(
+                of({
+                    data: { access_token: 'invalid token' },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config: { headers: new AxiosHeaders() },
+                }),
+            );
+
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expectPushError(result);
+            expect(result).toHaveProperty('error.message', 'OIDC token response did not contain a valid access token');
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
         it('should return an error after all attempts if the target is unreachable', async () => {
-            const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
             const unreachable: SchulconnexPushRegistry<true> = createRegistry('http://127.0.0.1:1');
-            const warnSpy: MockInstance = vi.spyOn(loggerMock, 'logUnknownAsWarning');
-            const errorSpy: MockInstance = vi.spyOn(loggerMock, 'logUnknownAsError');
+            const warnSpy: MockInstance = vi.spyOn(loggerMock, 'warning');
+            const errorSpy: MockInstance = vi.spyOn(loggerMock, 'error');
 
             const result: Result<void, unknown> = await sut.deletePerson(unreachable, 'person-1');
 
             expectPushError(result);
-            expect(requestSpy).toHaveBeenCalledTimes(3);
+            expect(requestSpy).toHaveBeenCalledTimes(4);
             expect(warnSpy).toHaveBeenCalledTimes(2);
             expect(errorSpy).toHaveBeenCalledTimes(1);
         });
@@ -244,8 +317,6 @@ describe('SchulconnexPushApiClient', () => {
                 silentServer.listen(0, '127.0.0.1', resolve);
             });
             const { port }: AddressInfo = silentServer.address() as AddressInfo;
-            const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
-
             try {
                 const result: Result<void, unknown> = await sut.deletePerson(
                     createRegistry(`http://127.0.0.1:${port}`),
@@ -253,8 +324,8 @@ describe('SchulconnexPushApiClient', () => {
                 );
 
                 expectPushError(result);
-                expect(requestSpy).toHaveBeenCalledTimes(3);
-                expect(requestSpy).toHaveBeenCalledWith(expect.objectContaining({ timeout: 200 }));
+                expect(requestSpy).toHaveBeenCalledTimes(4);
+                expect(requestSpy).toHaveBeenLastCalledWith(expect.objectContaining({ timeout: 200 }));
             } finally {
                 sockets.forEach((socket: Socket) => socket.destroy());
                 await new Promise<void>((resolve: () => void) => {
@@ -264,49 +335,42 @@ describe('SchulconnexPushApiClient', () => {
         });
 
         it('should not retry on client errors', async () => {
-            const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
-
             const result: Result<void, unknown> = await sut.deletePerson(
                 createRegistry(`${server.url}/unknown-prefix`),
                 'person-1',
             );
 
             expectPushError(result);
-            expect(requestSpy).toHaveBeenCalledTimes(1);
+            expect(requestSpy).toHaveBeenCalledTimes(2);
         });
 
         it.each([408, 429, 500, 503])('should retry on status %s and succeed afterwards', async (status: number) => {
-            const requestSpy: MockInstance = vi
-                .spyOn(httpService, 'request')
-                .mockReturnValueOnce(throwError(() => createAxiosError(status)));
+            requestSpy.mockReturnValueOnce(throwError(() => createAxiosError(status)));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(true);
-            expect(requestSpy).toHaveBeenCalledTimes(2);
+            expect(requestSpy).toHaveBeenCalledTimes(3);
         });
 
         it.each([400, 404])('should not retry on status %s', async (status: number) => {
-            const requestSpy: MockInstance = vi
-                .spyOn(httpService, 'request')
-                .mockReturnValue(throwError(() => createAxiosError(status)));
+            requestSpy.mockReturnValue(throwError(() => createAxiosError(status)));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(false);
-            expect(requestSpy).toHaveBeenCalledTimes(1);
+            expect(requestSpy).toHaveBeenCalledTimes(2);
         });
 
         it('should retry on non-http errors', async () => {
-            const requestSpy: MockInstance = vi
-                .spyOn(httpService, 'request')
+            requestSpy
                 .mockReturnValueOnce(throwError(() => new Error('boom')))
                 .mockReturnValueOnce(of({} as AxiosResponse));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(true);
-            expect(requestSpy).toHaveBeenCalledTimes(2);
+            expect(requestSpy).toHaveBeenCalledTimes(3);
         });
     });
 });
