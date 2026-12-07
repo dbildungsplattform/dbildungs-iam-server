@@ -10,6 +10,7 @@ function mapEntityToAggregate(entity: SchulconnexPushRegistryEntity): Schulconne
         entity.updatedAt,
         entity.serviceProvider.id,
         entity.baseUrl,
+        entity.maxConcurrentRequests,
     );
 }
 

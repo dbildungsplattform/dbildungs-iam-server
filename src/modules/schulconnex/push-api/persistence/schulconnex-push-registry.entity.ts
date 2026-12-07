@@ -1,6 +1,7 @@
-import { Rel } from '@mikro-orm/core';
-import { Entity, ManyToOne, Property } from '@mikro-orm/decorators/legacy';
+import { Opt, Rel } from '@mikro-orm/core';
+import { Check, Entity, ManyToOne, Property } from '@mikro-orm/decorators/legacy';
 import { TimestampedEntity } from '../../../../persistence/timestamped.entity.js';
+import { DEFAULT_MAX_CONCURRENT_REQUESTS } from '../domain/schulconnex-push-registry.js';
 import { ServiceProviderEntity } from '../../../service-provider/repo/service-provider.entity.js';
 
 @Entity({ tableName: 'schulconnex_push_registry' })
@@ -18,4 +19,11 @@ export class SchulconnexPushRegistryEntity extends TimestampedEntity {
 
     @Property({ type: 'text', nullable: false })
     public baseUrl!: string;
+
+    @Property({ type: 'integer', nullable: false, default: DEFAULT_MAX_CONCURRENT_REQUESTS })
+    @Check({
+        name: 'schulconnex_push_registry_max_concurrent_requests_check',
+        expression: 'max_concurrent_requests > 0',
+    })
+    public maxConcurrentRequests!: number & Opt;
 }

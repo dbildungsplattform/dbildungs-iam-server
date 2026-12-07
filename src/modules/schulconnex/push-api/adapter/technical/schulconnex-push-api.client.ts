@@ -1,5 +1,6 @@
 import { HttpService } from '@nestjs/axios';
 import { Injectable } from '@nestjs/common';
+import { Semaphore } from 'async-mutex';
 import { ConfigService } from '@nestjs/config';
 import { isAxiosError } from 'axios';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -47,13 +48,8 @@ export class SchulconnexPushApiClient {
 
     private readonly requestTimeoutMs: number;
 
-    private readonly minRequestIntervalMs: number;
-
-    /** Tail of the admission queue per registry, so only one caller at a time waits for the next send */
-    private readonly admissionQueues: Map<string, Promise<void>> = new Map();
-
-    /** Earliest point in time (epoch ms) at which the next request to a registry may be sent */
-    private readonly nextAdmissions: Map<string, number> = new Map();
+    /** Limits the requests in flight per registry to its maxConcurrentRequests */
+    private readonly semaphores: Map<string, { limit: number; semaphore: Semaphore }> = new Map();
 
     public constructor(
         private readonly httpService: HttpService,
@@ -65,7 +61,6 @@ export class SchulconnexPushApiClient {
         this.maxAttempts = config.PUSH_MAX_ATTEMPTS;
         this.retryDelayMs = config.PUSH_RETRY_DELAY_MS;
         this.requestTimeoutMs = config.PUSH_REQUEST_TIMEOUT_MS;
-        this.minRequestIntervalMs = 1000 / config.PUSH_MAX_REQUESTS_PER_SECOND;
     }
 
     /** PUT /v1/personen/{personId} */
@@ -165,29 +160,20 @@ export class SchulconnexPushApiClient {
     }
 
     /**
-     * Spaces requests to the same registry evenly, so at most PUSH_MAX_REQUESTS_PER_SECOND are sent per registry.
-     * Concurrent callers are admitted one after another. The limit is rechecked after every wake-up and the next
-     * admission is computed from the actual admission time, so delayed timers (e.g. after an event-loop pause)
-     * cannot release a burst of requests.
+     * A changed limit takes effect with a new semaphore; requests still running on the old one finish unaffected,
+     * so the limit may be exceeded once while the registry is being reconfigured.
      */
-    private throttle(registry: SchulconnexPushRegistry<true>): Promise<void> {
-        const previous: Promise<void> = this.admissionQueues.get(registry.id) ?? Promise.resolve();
-        const admission: Promise<void> = previous.then(() => this.waitForAdmission(registry.id));
+    private getSemaphore(registry: SchulconnexPushRegistry<true>): Semaphore {
+        const existing: { limit: number; semaphore: Semaphore } | undefined = this.semaphores.get(registry.id);
 
-        this.admissionQueues.set(registry.id, admission);
-
-        return admission;
-    }
-
-    private async waitForAdmission(registryId: string): Promise<void> {
-        const waitMs: number = (this.nextAdmissions.get(registryId) ?? 0) - Date.now();
-        if (waitMs > 0) {
-            await sleep(waitMs);
-            // Timers may fire early or late, so recheck the limit after every wake-up
-            return this.waitForAdmission(registryId);
+        if (existing?.limit === registry.maxConcurrentRequests) {
+            return existing.semaphore;
         }
 
-        this.nextAdmissions.set(registryId, Date.now() + this.minRequestIntervalMs);
+        const semaphore: Semaphore = new Semaphore(registry.maxConcurrentRequests);
+        this.semaphores.set(registry.id, { limit: registry.maxConcurrentRequests, semaphore });
+
+        return semaphore;
     }
 
     private async sendWithRetry(
@@ -197,10 +183,11 @@ export class SchulconnexPushApiClient {
         data: object | undefined,
         attempt: number = 1,
     ): Promise<Result<void, DomainError>> {
-        await this.throttle(registry);
-
         try {
-            await lastValueFrom(this.httpService.request({ method, url, data, timeout: this.requestTimeoutMs }));
+            // The slot is only held for the request itself, not while waiting for a retry
+            await this.getSemaphore(registry).runExclusive(() =>
+                lastValueFrom(this.httpService.request({ method, url, data, timeout: this.requestTimeoutMs })),
+            );
 
             return Ok();
         } catch (err: unknown) {
