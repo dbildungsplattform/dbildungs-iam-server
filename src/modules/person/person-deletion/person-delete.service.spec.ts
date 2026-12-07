@@ -124,10 +124,14 @@ describe('PersonDeleteService', () => {
                 personenkontextMock.getRolle = vi.fn().mockResolvedValueOnce(
                     DoFactory.createRolle(true, {
                         serviceProviderData: [DoFactory.createServiceProvider(true)],
+                        serviceProviderIds: ['sp-direct', 'sp-both'],
                     }),
                 );
                 personenkontextMock.getOrganisation = vi.fn().mockResolvedValueOnce(DoFactory.createOrganisation(true));
                 personenkontextRepoMock.findByPerson.mockResolvedValueOnce([personenkontextMock]);
+                personenkontextRepoMock.findRollenerweiterungServiceProviderIds.mockResolvedValueOnce(
+                    new Map([['dummy-id', ['sp-both', 'sp-erweiterung']]]),
+                );
                 personRepositoryMock.deletePerson.mockResolvedValueOnce({ ok: true, value: undefined });
 
                 const res: Result<void, DomainError> = await sut.deletePerson(
@@ -137,6 +141,15 @@ describe('PersonDeleteService', () => {
 
                 expect(res.ok).toBeTruthy();
                 expect(loggerMock.error).toHaveBeenCalledTimes(0);
+                expect(personenkontextRepoMock.findRollenerweiterungServiceProviderIds).toHaveBeenCalledWith([
+                    personenkontextMock,
+                ]);
+                expect(personRepositoryMock.deletePerson).toHaveBeenCalledWith(expect.any(String), expect.anything(), [
+                    expect.objectContaining({
+                        id: 'dummy-id',
+                        serviceProviderIds: ['sp-direct', 'sp-both', 'sp-erweiterung'],
+                    }),
+                ]);
             });
         });
     });
@@ -171,6 +184,7 @@ describe('PersonDeleteService', () => {
                 );
                 personenkontextMock.getOrganisation = vi.fn().mockResolvedValueOnce(DoFactory.createOrganisation(true));
                 personenkontextRepoMock.findByPerson.mockResolvedValueOnce([personenkontextMock]);
+                personenkontextRepoMock.findRollenerweiterungServiceProviderIds.mockResolvedValueOnce(new Map());
                 personRepositoryMock.deletePersonAfterDeadlineExceeded.mockResolvedValueOnce({
                     ok: true,
                     value: undefined,

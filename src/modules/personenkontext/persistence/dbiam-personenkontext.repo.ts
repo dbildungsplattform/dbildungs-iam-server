@@ -55,6 +55,12 @@ export type ExternalPkData = {
     serviceProvider?: ServiceProvider<true>[];
 };
 
+export type PersonenkontextOrganisationAndRolle = {
+    id: PersonenkontextID;
+    organisationId: OrganisationID;
+    rolleId: RolleID;
+};
+
 export type PersonWithPersonenkontextIds = {
     personId: PersonID;
     personenkontextIds: PersonenkontextID[];
@@ -734,6 +740,61 @@ export class DBiamPersonenkontextRepo {
         return (kontexteByPerson.get(personId) ?? []).filter(
             (kontext: KontextWithOrgaAndRolle) => kontext.organisation.typ !== OrganisationsTyp.KLASSE,
         );
+    }
+
+    /**
+     * Service providers granted to the Personenkontexte by Rollenerweiterungen. A Rollenerweiterung applies to its
+     * organisation and to every organisation below it (administriert_von), like in PersonenkontextErweitertVirtualEntity.
+     * Only organisation and rolle are used, so it also works for Personenkontexte that are about to be deleted.
+     */
+    public async findRollenerweiterungServiceProviderIds(
+        kontexte: PersonenkontextOrganisationAndRolle[],
+    ): Promise<Map<PersonenkontextID, ServiceProviderID[]>> {
+        const result: Map<PersonenkontextID, ServiceProviderID[]> = new Map();
+
+        if (kontexte.length === 0) {
+            return result;
+        }
+
+        const pairs: Map<string, [OrganisationID, RolleID]> = new Map(
+            kontexte.map((kontext: PersonenkontextOrganisationAndRolle) => [
+                `${kontext.organisationId}|${kontext.rolleId}`,
+                [kontext.organisationId, kontext.rolleId],
+            ]),
+        );
+        const values: string = [...pairs.values()].map(() => '(CAST(? AS uuid), CAST(? AS uuid))').join(', ');
+        const query: string = `
+            WITH RECURSIVE
+            requested (organisation_id, rolle_id) AS (VALUES ${values}),
+            ancestors AS (
+                SELECT r.organisation_id, r.rolle_id, r.organisation_id AS ancestor_id
+                FROM requested r
+                UNION
+                SELECT a.organisation_id, a.rolle_id, o.administriert_von AS ancestor_id
+                FROM ancestors a
+                    INNER JOIN public.organisation o ON o.id = a.ancestor_id
+                WHERE o.administriert_von IS NOT NULL
+            )
+            SELECT DISTINCT a.organisation_id, a.rolle_id, re.service_provider_id
+            FROM ancestors a
+                INNER JOIN public.rollenerweiterung re
+                    ON re.organisation_id = a.ancestor_id AND re.rolle_id = a.rolle_id
+        `;
+
+        const rows: { organisation_id: OrganisationID; rolle_id: RolleID; service_provider_id: ServiceProviderID }[] =
+            await this.em.execute(query, [...pairs.values()].flat());
+
+        const byPair: Map<string, ServiceProviderID[]> = new Map();
+        for (const row of rows) {
+            const key: string = `${row.organisation_id}|${row.rolle_id}`;
+            byPair.set(key, [...(byPair.get(key) ?? []), row.service_provider_id]);
+        }
+
+        for (const kontext of kontexte) {
+            result.set(kontext.id, byPair.get(`${kontext.organisationId}|${kontext.rolleId}`) ?? []);
+        }
+
+        return result;
     }
 
     /**

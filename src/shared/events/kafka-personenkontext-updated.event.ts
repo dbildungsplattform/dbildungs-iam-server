@@ -1,5 +1,8 @@
 import { type KafkaEvent } from './kafka-event.js';
-import { PersonenkontextUpdatedEvent } from './personenkontext-updated.event.js';
+import {
+    PersonenkontextUpdatedEvent,
+    type RollenerweiterungServiceProviderIds,
+} from './personenkontext-updated.event.js';
 import { type Person } from '../../modules/person/domain/person.js';
 import { type Personenkontext } from '../../modules/personenkontext/domain/personenkontext.js';
 import { type Organisation } from '../../modules/organisation/domain/organisation.js';
@@ -16,6 +19,7 @@ export class KafkaPersonenkontextUpdatedEvent extends PersonenkontextUpdatedEven
         removedKontexte: [Personenkontext<true>, Organisation<true>, Rolle<true>][],
         currentKontexte: [Personenkontext<true>, Organisation<true>, Rolle<true>][],
         email?: string,
+        rollenerweiterungServiceProviderIds?: RollenerweiterungServiceProviderIds,
     ): KafkaPersonenkontextUpdatedEvent {
         const event: PersonenkontextUpdatedEvent = PersonenkontextUpdatedEvent.fromPersonenkontexte(
             person,
@@ -23,6 +27,7 @@ export class KafkaPersonenkontextUpdatedEvent extends PersonenkontextUpdatedEven
             removedKontexte,
             currentKontexte,
             email,
+            rollenerweiterungServiceProviderIds,
         );
         return new KafkaPersonenkontextUpdatedEvent(
             event.person,

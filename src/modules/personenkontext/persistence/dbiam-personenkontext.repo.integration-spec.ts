@@ -1257,6 +1257,84 @@ describe('dbiam Personenkontext Repo', () => {
         });
     });
 
+    describe('findRollenerweiterungServiceProviderIds', () => {
+        it('should return an empty map without querying for no kontexte', async () => {
+            const result: Map<string, string[]> = await sut.findRollenerweiterungServiceProviderIds([]);
+
+            expect(result).toEqual(new Map());
+        });
+
+        it('should return the service providers of rollenerweiterungen at the organisation and above it per kontext', async () => {
+            const sp: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const otherSp: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+            const otherRolle: Rolle<true> = await createRolle();
+            const land: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.LAND }),
+            );
+            const school: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.SCHULE, administriertVon: land.id }),
+            );
+            const otherSchool: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, { typ: OrganisationsTyp.SCHULE, administriertVon: land.id }),
+            );
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: land.id,
+                    serviceProviderId: sp.id,
+                }),
+            );
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: school.id,
+                    serviceProviderId: otherSp.id,
+                }),
+            );
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: otherRolle.id,
+                    organisationId: school.id,
+                    serviceProviderId: sp.id,
+                }),
+            );
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: otherSchool.id,
+                    serviceProviderId: otherSp.id,
+                }),
+            );
+            const kontextAtSchool: { id: string; organisationId: string; rolleId: string } = {
+                id: faker.string.uuid(),
+                organisationId: school.id,
+                rolleId: rolle.id,
+            };
+            const sameCombination: { id: string; organisationId: string; rolleId: string } = {
+                ...kontextAtSchool,
+                id: faker.string.uuid(),
+            };
+            const kontextAtLand: { id: string; organisationId: string; rolleId: string } = {
+                id: faker.string.uuid(),
+                organisationId: land.id,
+                rolleId: otherRolle.id,
+            };
+
+            const result: Map<string, string[]> = await sut.findRollenerweiterungServiceProviderIds([
+                kontextAtSchool,
+                sameCombination,
+                kontextAtLand,
+            ]);
+
+            expect(result.size).toBe(3);
+            expect(result.get(kontextAtSchool.id)).toEqual(expect.arrayContaining([sp.id, otherSp.id]));
+            expect(result.get(kontextAtSchool.id)).toHaveLength(2);
+            expect(result.get(sameCombination.id)).toEqual(result.get(kontextAtSchool.id));
+            expect(result.get(kontextAtLand.id)).toEqual([]);
+        });
+    });
+
     describe('find', () => {
         describe('when personenkontext exists', () => {
             it('should return a personenkontext by personId, organisationId, rolleId', async () => {

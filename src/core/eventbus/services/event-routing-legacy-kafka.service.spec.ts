@@ -130,7 +130,7 @@ describe('EventRoutingLegacyKafkaService', () => {
             const kafkaEvent1: DeepMocked<KafkaEvent> = createMock(KafkaEventMock);
             const legacyEvent2: DeepMocked<BaseEvent> = createMock(BaseEventMock);
             const kafkaEvent2: DeepMocked<KafkaEvent> = createMock(KafkaEventMock);
-            kafkaEventServiceMock.publishMultiple.mockResolvedValue({ ok: true, value: undefined });
+            kafkaEventServiceMock.publishMultiple.mockResolvedValue(undefined);
 
             sut.publishMultiple([
                 { legacyEvent: legacyEvent1, kafkaEvent: kafkaEvent1 },

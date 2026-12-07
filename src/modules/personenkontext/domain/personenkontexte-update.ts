@@ -8,7 +8,10 @@ import { UpdatePersonIdMismatchError } from './error/update-person-id-mismatch.e
 import { PersonenkontexteUpdateError } from './error/personenkontexte-update.error.js';
 import { type PersonenkontextFactory } from './personenkontext.factory.js';
 import { UpdatePersonNotFoundError } from './error/update-person-not-found.error.js';
-import { PersonenkontextUpdatedEvent } from '../../../shared/events/personenkontext-updated.event.js';
+import {
+    PersonenkontextUpdatedEvent,
+    type RollenerweiterungServiceProviderIds,
+} from '../../../shared/events/personenkontext-updated.event.js';
 import { type PersonRepository } from '../../person/persistence/person.repository.js';
 import { type RolleRepo } from '../../rolle/repo/rolle.repo.js';
 import { type OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
@@ -489,11 +492,33 @@ export class PersonenkontexteUpdate {
             (pk: Personenkontext<true>) => [pk, orgas.get(pk.organisationId)!, rollen.get(pk.rolleId)!],
         );
 
-        const email: string | undefined = await this.emailResolverService.getPrimaryActiveEmailForPerson(person);
+        const [email, rollenerweiterungServiceProviderIds]: [string | undefined, RollenerweiterungServiceProviderIds] =
+            await Promise.all([
+                this.emailResolverService.getPrimaryActiveEmailForPerson(person),
+                this.dBiamPersonenkontextRepo.findRollenerweiterungServiceProviderIds([
+                    ...deletedPKs,
+                    ...createdPKs,
+                    ...existingPKs,
+                ]),
+            ]);
 
         this.eventRoutingLegacyKafkaService.publish(
-            PersonenkontextUpdatedEvent.fromPersonenkontexte(person, created, deleted, existing, email),
-            KafkaPersonenkontextUpdatedEvent.fromPersonenkontexte(person, created, deleted, existing, email),
+            PersonenkontextUpdatedEvent.fromPersonenkontexte(
+                person,
+                created,
+                deleted,
+                existing,
+                email,
+                rollenerweiterungServiceProviderIds,
+            ),
+            KafkaPersonenkontextUpdatedEvent.fromPersonenkontexte(
+                person,
+                created,
+                deleted,
+                existing,
+                email,
+                rollenerweiterungServiceProviderIds,
+            ),
         );
     }
 }

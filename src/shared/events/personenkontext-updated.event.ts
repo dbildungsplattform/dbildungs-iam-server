@@ -1,3 +1,4 @@
+import { type PersonenkontextID, type ServiceProviderID } from '../types/index.js';
 import { BaseEvent } from './base-event.js';
 
 import { type Organisation } from '../../modules/organisation/domain/organisation.js';
@@ -25,12 +26,13 @@ function mapPersonToData(person: Person<true>, email?: string): PersonenkontextU
     };
 }
 
-function mapPersonenkontextAndRolleAggregateToData([pk, orga, rolle]: [
-    Personenkontext<true>,
-    Organisation<true>,
-    Rolle<true>,
-]): PersonenkontextEventKontextData {
-    return {
+/** Service providers granted by Rollenerweiterungen, per Personenkontext */
+export type RollenerweiterungServiceProviderIds = Map<PersonenkontextID, ServiceProviderID[]>;
+
+function mapPersonenkontextAndRolleAggregateToData(
+    rollenerweiterungServiceProviderIds: RollenerweiterungServiceProviderIds,
+): (kontext: [Personenkontext<true>, Organisation<true>, Rolle<true>]) => PersonenkontextEventKontextData {
+    return ([pk, orga, rolle]: [Personenkontext<true>, Organisation<true>, Rolle<true>]) => ({
         id: pk.id,
         rolleId: pk.rolleId,
         rolle: rolle.rollenart,
@@ -40,7 +42,10 @@ function mapPersonenkontextAndRolleAggregateToData([pk, orga, rolle]: [
         orgaKennung: orga.kennung,
         isItslearningOrga: orga.itslearningEnabled,
         serviceProviderExternalSystems: rolle.serviceProviderData.map((sp: ServiceProvider<true>) => sp.externalSystem),
-    };
+        serviceProviderIds: [
+            ...new Set([...rolle.serviceProviderIds, ...(rollenerweiterungServiceProviderIds.get(pk.id) ?? [])]),
+        ],
+    });
 }
 
 export class PersonenkontextUpdatedEvent extends BaseEvent {
@@ -64,12 +69,19 @@ export class PersonenkontextUpdatedEvent extends BaseEvent {
         removedKontexte: [Personenkontext<true>, Organisation<true>, Rolle<true>][],
         currentKontexte: [Personenkontext<true>, Organisation<true>, Rolle<true>][],
         email?: string,
+        rollenerweiterungServiceProviderIds: RollenerweiterungServiceProviderIds = new Map(),
     ): PersonenkontextUpdatedEvent {
+        const mapKontext: (
+            kontext: [Personenkontext<true>, Organisation<true>, Rolle<true>],
+        ) => PersonenkontextEventKontextData = mapPersonenkontextAndRolleAggregateToData(
+            rollenerweiterungServiceProviderIds,
+        );
+
         return new PersonenkontextUpdatedEvent(
             mapPersonToData(person, email),
-            newKontexte.map(mapPersonenkontextAndRolleAggregateToData),
-            removedKontexte.map(mapPersonenkontextAndRolleAggregateToData),
-            currentKontexte.map(mapPersonenkontextAndRolleAggregateToData),
+            newKontexte.map(mapKontext),
+            removedKontexte.map(mapKontext),
+            currentKontexte.map(mapKontext),
         );
     }
 }

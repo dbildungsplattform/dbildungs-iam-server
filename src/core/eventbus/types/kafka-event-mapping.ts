@@ -25,7 +25,6 @@ import { KafkaPersonenkontextUpdatedEvent } from '../../../shared/events/kafka-p
 import { KafkaRolleUpdatedEvent } from '../../../shared/events/kafka-rolle-updated.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
-import { KafkaSchulconnexPushPersonReconciliationRequestedEvent } from '../../../shared/events/kafka-schulconnex-push-person-reconciliation-requested.event.js';
 import { KafkaSchuleCreatedEvent } from '../../../shared/events/kafka-schule-created.event.js';
 import { KafkaSchuleItslearningEnabledEvent } from '../../../shared/events/kafka-schule-itslearning-enabled.event.js';
 import { KafkaSchuleUpdatedEvent } from '../../../shared/events/kafka-schule-updated.event.js';
@@ -68,7 +67,6 @@ export type KafkaEventKey =
     | 'user.ox.user_changed'
     | 'user.ox.sync.user_created'
     | 'user.email-microservice.changed'
-    | 'user.schulconnex-push.reconciliation_requested'
     | 'import.executed'
     | 'group_role.created'
     | 'klasse.created'
@@ -140,11 +138,6 @@ export const KafkaEventMapping: Record<KafkaEventKey, KafkaEventMappingEntry> = 
     },
     'user.email-microservice.changed': {
         eventClass: KafkaEmailMicroserviceAddressChangedEvent,
-        topic: 'user-topic',
-        topicDlq: 'user-dlq-topic',
-    },
-    'user.schulconnex-push.reconciliation_requested': {
-        eventClass: KafkaSchulconnexPushPersonReconciliationRequestedEvent,
         topic: 'user-topic',
         topicDlq: 'user-dlq-topic',
     },

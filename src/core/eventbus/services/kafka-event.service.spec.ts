@@ -11,7 +11,6 @@ import { type KafkaJS } from '@confluentinc/kafka-javascript';
 import { KafkaPersonDeletedEvent } from '../../../shared/events/kafka-person-deleted.event.js';
 import { KafkaImportExecutedEvent } from '../../../shared/events/kafka-import-executed.event.js';
 import { KAFKA_INSTANCE } from '../kafka-client-provider.js';
-import { KafkaPublishFailedError } from '../error/publish-failed.error.js';
 import { inspect } from 'util';
 import { createMock, type DeepMocked } from '../../../../test/utils/createMock.js';
 
@@ -335,13 +334,8 @@ describe('KafkaEventService', () => {
             );
             const personDeletedOther: KafkaPersonDeletedEvent = new KafkaPersonDeletedEvent('other', 'other');
 
-            const result: Result<void, KafkaPublishFailedError> = await sut.publishMultiple([
-                personDeleted,
-                importExecuted,
-                personDeletedOther,
-            ]);
+            await sut.publishMultiple([personDeleted, importExecuted, personDeletedOther]);
 
-            expect(result).toEqual({ ok: true, value: undefined });
             expect(producer.sendBatch).toHaveBeenCalledTimes(1);
             expect(producer.sendBatch).toHaveBeenCalledWith({
                 topicMessages: [
@@ -375,16 +369,12 @@ describe('KafkaEventService', () => {
             expect(producer.send).not.toHaveBeenCalled();
         });
 
-        it('should skip events without mapping, log and return an error', async () => {
+        it('should skip events without mapping and log error', async () => {
             const event: KafkaEvent = new TestEvent();
             const deleteEvent: KafkaPersonDeletedEvent = new KafkaPersonDeletedEvent('test', 'test');
 
-            const result: Result<void, KafkaPublishFailedError> = await sut.publishMultiple([event, deleteEvent]);
+            await sut.publishMultiple([event, deleteEvent]);
 
-            expect(result).toEqual({
-                ok: false,
-                error: new KafkaPublishFailedError('No Kafka mapping found for events: TestEvent'),
-            });
             expect(logger.error).toHaveBeenCalledWith('(Batch publishing) No mapping found for event: TestEvent');
             expect(producer.sendBatch).toHaveBeenCalledWith({
                 topicMessages: [
@@ -404,25 +394,18 @@ describe('KafkaEventService', () => {
             expect(producer.sendBatch).not.toHaveBeenCalled();
         });
 
-        it('should not send anything and return an error when no event has a mapping', async () => {
-            const result: Result<void, KafkaPublishFailedError> = await sut.publishMultiple([new TestEvent()]);
+        it('should not send anything when no event has a mapping', async () => {
+            await sut.publishMultiple([new TestEvent()]);
 
-            expect(result.ok).toBe(false);
             expect(producer.sendBatch).not.toHaveBeenCalled();
         });
 
-        it('should log and return the error if Kafka producer fails during batch publish', async () => {
+        it('should log error if Kafka producer fails during batch publish', async () => {
             const error: Error = new Error('Producer error');
             producer.sendBatch.mockRejectedValueOnce(error);
 
-            const result: Result<void, KafkaPublishFailedError> = await sut.publishMultiple([
-                new KafkaPersonDeletedEvent('test', 'test'),
-            ]);
+            await sut.publishMultiple([new KafkaPersonDeletedEvent('test', 'test')]);
 
-            expect(result).toEqual({
-                ok: false,
-                error: new KafkaPublishFailedError('Error publishing event batch to Kafka', [error]),
-            });
             expect(logger.logUnknownAsError).toHaveBeenCalledWith('Error publishing event batch to Kafka', error);
         });
     });
