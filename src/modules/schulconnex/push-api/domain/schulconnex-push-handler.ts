@@ -70,6 +70,8 @@ export type KeepAliveFn = () => void;
 
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
+type RollenerweiterungChange = 'created' | 'deleted';
+
 /**
  * Pushes persons and their Personenkontexte to the registries of the service providers they have access to.
  *
@@ -176,14 +178,7 @@ export class SchulconnexPushHandler {
         event: RollenerweiterungCreatedEvent,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        return this.handleRollenerweiterungEvent(
-            event,
-            (affected: PersonWithPersonenkontextIds): RegistryChange => ({
-                upsert: affected.personenkontextIds,
-                removed: [],
-            }),
-            keepAlive,
-        );
+        return this.handleRollenerweiterungEvent(event, 'created', keepAlive);
     }
 
     /**
@@ -198,19 +193,12 @@ export class SchulconnexPushHandler {
         event: RollenerweiterungDeletedEvent,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        return this.handleRollenerweiterungEvent(
-            event,
-            (affected: PersonWithPersonenkontextIds): RegistryChange => ({
-                upsert: [],
-                removed: affected.personenkontextIds,
-            }),
-            keepAlive,
-        );
+        return this.handleRollenerweiterungEvent(event, 'deleted', keepAlive);
     }
 
     private async handleRollenerweiterungEvent(
         event: RollenerweiterungEvent,
-        toChange: (affected: PersonWithPersonenkontextIds) => RegistryChange,
+        rollenerweiterungChange: RollenerweiterungChange,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         const logPrefix: string =
@@ -239,7 +227,11 @@ export class SchulconnexPushHandler {
             );
 
             for (const affected of batch) {
-                const change: RegistryChange = toChange(affected);
+                // Created: the affected Personenkontexte may grant access now. Deleted: they may have lost it.
+                const change: RegistryChange =
+                    rollenerweiterungChange === 'created'
+                        ? { upsert: affected.personenkontextIds, removed: [] }
+                        : { upsert: [], removed: affected.personenkontextIds };
                 const changes: Map<SchulconnexPushRegistry<true>, RegistryChange> = new Map(
                     registries.map((registry: SchulconnexPushRegistry<true>) => [registry, change]),
                 );
