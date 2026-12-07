@@ -1,7 +1,10 @@
 import { faker } from '@faker-js/faker';
 import { EntityManager, MikroORM } from '@mikro-orm/core';
-import { HttpModule } from '@nestjs/axios';
+import { HttpModule, HttpService } from '@nestjs/axios';
 import { Test, type TestingModule } from '@nestjs/testing';
+import { type AxiosResponse } from 'axios';
+import { of } from 'rxjs';
+import { type MockInstance } from 'vitest';
 
 import {
     ConfigTestModule,
@@ -33,6 +36,7 @@ describe('SchulconnexPushAdapter', () => {
     let orm: MikroORM;
     let em: EntityManager;
     let server: SchulconnexPushApiTestServer;
+    let requestSpy: MockInstance<HttpService['request']>;
 
     beforeAll(async () => {
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
@@ -67,6 +71,13 @@ describe('SchulconnexPushAdapter', () => {
     beforeEach(async () => {
         server.clearRequests();
         await em.nativeDelete(SchulconnexPushRegistryEntity, {});
+        requestSpy = vi
+            .spyOn(module.get(HttpService), 'request')
+            .mockReturnValueOnce(of({ data: { access_token: 'test-token' } } as AxiosResponse));
+    });
+
+    afterEach(() => {
+        requestSpy?.mockRestore();
     });
 
     async function persistRegistryPointingToTestServer(): Promise<SchulconnexPushRegistryEntity> {
@@ -74,6 +85,9 @@ describe('SchulconnexPushAdapter', () => {
         const entity: SchulconnexPushRegistryEntity = em.create(SchulconnexPushRegistryEntity, {
             serviceProvider: em.getReference(ServiceProviderEntity, serviceProvider.id),
             baseUrl: server.url,
+            oidcTokenEndpoint: 'https://oidc.example.org/token',
+            oidcClientId: 'test-client-id',
+            oidcClientSecretRef: 'EXAMPLE_PROVIDER',
         });
         await em.persist(entity).flush();
 
