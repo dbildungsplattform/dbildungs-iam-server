@@ -933,6 +933,27 @@ describe('OrganisationService', () => {
             });
         });
 
+        it.each([OrganisationsTyp.KLASSE, OrganisationsTyp.TRAEGER])(
+            'should reject a %s update without a name before persisting it',
+            async (typ: OrganisationsTyp) => {
+                const organisation: Organisation<true> = createOrganisation(true, { typ });
+                organisationRepositoryMock.findById.mockResolvedValueOnce(organisation);
+                permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
+
+                const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
+                    { id: organisation.id, version: organisation.version },
+                    permissionsMock,
+                );
+
+                expect(result).toEqual({
+                    ok: false,
+                    error: new EntityCouldNotBeUpdated('Organisation', organisation.id),
+                });
+                expect(organisationRepositoryMock.updateOrganisationName).not.toHaveBeenCalled();
+                expect(organisationRepositoryMock.save).not.toHaveBeenCalled();
+            },
+        );
+
         describe('when updating a Schule', () => {
             function setup(): {
                 organisation: Organisation<true>;
