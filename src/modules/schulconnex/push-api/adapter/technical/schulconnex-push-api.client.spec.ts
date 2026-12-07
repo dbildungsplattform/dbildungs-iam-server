@@ -1,6 +1,6 @@
 import { HttpModule, HttpService } from '@nestjs/axios';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { AxiosError, type AxiosResponse } from 'axios';
+import { AxiosError, AxiosHeaders, type AxiosResponse } from 'axios';
 import { of, throwError } from 'rxjs';
 import { createServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
@@ -105,6 +105,7 @@ describe('SchulconnexPushApiClient', () => {
     });
 
     afterEach(() => {
+        vi.clearAllMocks();
         vi.restoreAllMocks();
         vi.spyOn(console, 'info').mockImplementation(() => undefined);
     });
@@ -132,14 +133,18 @@ describe('SchulconnexPushApiClient', () => {
             expect(singleRequest().headers['authorization']).toBe('Bearer test-token');
         });
 
-        it('should fail before making any request if the registry reference is not configured', async () => {
+        it.each([
+            ['', 'Missing OIDC configuration'],
+            ['invalid-ref', 'Invalid OIDC client secret reference'],
+            ['UNKNOWN_PROVIDER', 'OIDC client secret not configured'],
+        ])('should reject OIDC secret reference %j', async (secretRef: string, message: string) => {
             const result: Result<void, unknown> = await sut.deletePerson(
-                createRegistry(server.url, 'UNKNOWN_PROVIDER'),
+                createRegistry(server.url, secretRef),
                 'person-1',
             );
 
             expectPushError(result);
-            expect(result).toHaveProperty('error.message', 'OIDC client secret not configured for registry registry-1');
+            expect(result).toHaveProperty('error.message', `${message} for registry registry-1`);
             expect(requestSpy).not.toHaveBeenCalled();
         });
     });
@@ -262,6 +267,34 @@ describe('SchulconnexPushApiClient', () => {
     });
 
     describe('error handling', () => {
+        it('should return the token request error without sending the push request', async () => {
+            requestSpy.mockReset().mockReturnValue(throwError(() => createAxiosError(401)));
+
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expectPushError(result);
+            expect(result).toHaveProperty('error.message', 'OIDC token request failed (HTTP 401)');
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it('should reject a malformed access token without sending the push request', async () => {
+            requestSpy.mockReset().mockReturnValue(
+                of({
+                    data: { access_token: 'invalid token' },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config: { headers: new AxiosHeaders() },
+                }),
+            );
+
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expectPushError(result);
+            expect(result).toHaveProperty('error.message', 'OIDC token response did not contain a valid access token');
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
         it('should return an error after all attempts if the target is unreachable', async () => {
             const unreachable: SchulconnexPushRegistry<true> = createRegistry('http://127.0.0.1:1');
             const warnSpy: MockInstance = vi.spyOn(loggerMock, 'warning');
