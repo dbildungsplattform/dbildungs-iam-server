@@ -1,6 +1,5 @@
 import { HttpService } from '@nestjs/axios';
 import { Injectable } from '@nestjs/common';
-import { Semaphore } from 'async-mutex';
 import { ConfigService } from '@nestjs/config';
 import { isAxiosError } from 'axios';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -15,6 +14,7 @@ import { Err, Ok } from '../../../../../shared/util/result.js';
 import { PersonInfoKontextDtoV2 } from '../../../api/personinfo/v2/person-info-kontext.response.v2.js';
 import { PersonInfoPersonDtoV2 } from '../../../api/personinfo/v2/person-info-person.response.v2.js';
 import { SchulconnexPushRegistry } from '../../domain/schulconnex-push-registry.js';
+import { ConcurrencyLimiter } from './concurrency-limiter.js';
 
 /** Payloads as defined in push-api/spec/components/schemas */
 type PushPersonPayload = {
@@ -48,8 +48,8 @@ export class SchulconnexPushApiClient {
 
     private readonly requestTimeoutMs: number;
 
-    /** Limits the requests in flight per registry to its maxConcurrentRequests */
-    private readonly semaphores: Map<string, { limit: number; semaphore: Semaphore }> = new Map();
+    /** Limits the requests in flight per registry to its maxConcurrentRequests, kept for the client's lifetime */
+    private readonly limiters: Map<string, { appliedFrom: Date; limiter: ConcurrencyLimiter }> = new Map();
 
     public constructor(
         private readonly httpService: HttpService,
@@ -160,20 +160,26 @@ export class SchulconnexPushApiClient {
     }
 
     /**
-     * A changed limit takes effect with a new semaphore; requests still running on the old one finish unaffected,
-     * so the limit may be exceeded once while the registry is being reconfigured.
+     * All requests to a registry share one limiter, so running and waiting requests stay counted when the limit
+     * changes. Registries are snapshots (e.g. a long-running fan-out keeps the one it loaded), so a limit is only
+     * applied from a snapshot that is at least as recent as the one the current limit came from.
      */
-    private getSemaphore(registry: SchulconnexPushRegistry<true>): Semaphore {
-        const existing: { limit: number; semaphore: Semaphore } | undefined = this.semaphores.get(registry.id);
+    private getLimiter(registry: SchulconnexPushRegistry<true>): ConcurrencyLimiter {
+        const existing: { appliedFrom: Date; limiter: ConcurrencyLimiter } | undefined = this.limiters.get(registry.id);
 
-        if (existing?.limit === registry.maxConcurrentRequests) {
-            return existing.semaphore;
+        if (!existing) {
+            const limiter: ConcurrencyLimiter = new ConcurrencyLimiter(registry.maxConcurrentRequests);
+            this.limiters.set(registry.id, { appliedFrom: registry.updatedAt, limiter });
+
+            return limiter;
         }
 
-        const semaphore: Semaphore = new Semaphore(registry.maxConcurrentRequests);
-        this.semaphores.set(registry.id, { limit: registry.maxConcurrentRequests, semaphore });
+        if (registry.updatedAt.getTime() > existing.appliedFrom.getTime()) {
+            existing.limiter.setLimit(registry.maxConcurrentRequests);
+            existing.appliedFrom = registry.updatedAt;
+        }
 
-        return semaphore;
+        return existing.limiter;
     }
 
     private async sendWithRetry(
@@ -185,7 +191,7 @@ export class SchulconnexPushApiClient {
     ): Promise<Result<void, DomainError>> {
         try {
             // The slot is only held for the request itself, not while waiting for a retry
-            await this.getSemaphore(registry).runExclusive(() =>
+            await this.getLimiter(registry).run(() =>
                 lastValueFrom(this.httpService.request({ method, url, data, timeout: this.requestTimeoutMs })),
             );
 

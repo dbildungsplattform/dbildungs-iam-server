@@ -341,11 +341,15 @@ describe('SchulconnexPushApiClient', () => {
         let maxInFlight: number;
         let pending: Subject<AxiosResponse>[];
 
-        function createLimitedRegistry(id: string, maxConcurrentRequests: number): SchulconnexPushRegistry<true> {
+        function createLimitedRegistry(
+            id: string,
+            maxConcurrentRequests: number,
+            updatedAt: Date = new Date('2026-01-01T00:00:00.000Z'),
+        ): SchulconnexPushRegistry<true> {
             return SchulconnexPushRegistry.construct(
                 id,
-                new Date(),
-                new Date(),
+                new Date('2026-01-01T00:00:00.000Z'),
+                updatedAt,
                 'service-provider-1',
                 server.url,
                 maxConcurrentRequests,
@@ -451,28 +455,86 @@ describe('SchulconnexPushApiClient', () => {
             await expect(results).resolves.toEqual(Array(4).fill(Ok()));
         });
 
-        it('should apply a changed limit of a registry', async () => {
-            const first: Promise<Result<void, unknown>> = limitedSut.deletePerson(
-                createLimitedRegistry('registry-changed', 1),
-                'person-1',
+        it('should apply the limit of a newer registry snapshot to running and waiting requests', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-changed', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-changed',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
             );
-            await settle();
-            completeNext();
-            await first;
 
-            const results: Promise<Result<void, unknown>[]> = Promise.all(
-                ['person-2', 'person-3', 'person-4'].map((personId: string) =>
-                    limitedSut.deletePerson(createLimitedRegistry('registry-changed', 3), personId),
-                ),
+            const results: Promise<Result<void, unknown>[]> = Promise.all([
+                limitedSut.deletePerson(oldSnapshot, 'person-1'),
+                limitedSut.deletePerson(oldSnapshot, 'person-2'),
+                limitedSut.deletePerson(oldSnapshot, 'person-3'),
+            ]);
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(1);
+
+            // The newer snapshot raises the limit for the waiting requests as well
+            const newer: Promise<Result<void, unknown>> = limitedSut.deletePerson(newSnapshot, 'person-4');
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+            expect(maxInFlight).toBe(2);
+
+            while (pending.length > 0) {
+                completeNext();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+            }
+            await expect(Promise.all([results, newer])).resolves.toEqual([Array(3).fill(Ok()), Ok()]);
+        });
+
+        it('should not revert to the limit of an older registry snapshot', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-stale', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-stale',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
             );
+
+            const newer: Promise<Result<void, unknown>> = limitedSut.deletePerson(newSnapshot, 'person-1');
+            await settle();
+            const stale: Promise<Result<void, unknown>> = limitedSut.deletePerson(oldSnapshot, 'person-2');
             await settle();
 
-            expect(httpService.request).toHaveBeenCalledTimes(4);
+            // A stale limit of 1 would keep the second request waiting
+            expect(httpService.request).toHaveBeenCalledTimes(2);
 
             while (pending.length > 0) {
                 completeNext();
             }
-            await expect(results).resolves.toEqual(Array(3).fill(Ok()));
+            await expect(Promise.all([newer, stale])).resolves.toEqual([Ok(), Ok()]);
+        });
+
+        it('should keep counting requests when old and new snapshots alternate', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-alternating', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-alternating',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
+            );
+
+            const results: Promise<Result<void, unknown>[]> = Promise.all(
+                ['person-1', 'person-2', 'person-3', 'person-4', 'person-5', 'person-6'].map(
+                    (personId: string, index: number) =>
+                        limitedSut.deletePerson(index % 2 === 0 ? newSnapshot : oldSnapshot, personId),
+                ),
+            );
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+
+            while (pending.length > 0) {
+                completeNext();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+            }
+
+            await expect(results).resolves.toEqual(Array(6).fill(Ok()));
+            expect(maxInFlight).toBe(2);
         });
     });
 });
