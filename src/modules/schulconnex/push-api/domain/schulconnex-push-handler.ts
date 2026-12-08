@@ -48,6 +48,11 @@ type EmailSource =
       }
     | {
           type: 'resolver';
+          /**
+           * - `fail`: the push fails, so the event can be retried
+           * - `omit`: the push continues without email, e.g. for locks, which take precedence over the email
+           */
+          onFailure: 'fail' | 'omit';
       };
 
 type PushData = {
@@ -139,7 +144,13 @@ export class SchulconnexPushHandler {
             }
         }
 
-        return this.pushChanges(event.person.id, changes, logPrefix, { type: 'resolver' }, keepAlive);
+        return this.pushChanges(
+            event.person.id,
+            changes,
+            logPrefix,
+            { type: 'resolver', onFailure: 'fail' },
+            keepAlive,
+        );
     }
 
     @KafkaEventHandler(KafkaEmailMicroserviceAddressChangedEvent)
@@ -172,7 +183,8 @@ export class SchulconnexPushHandler {
             `[EventID: ${event.eventID}] Received LocksForPersonChangedEvent for person ${event.personId}`,
         );
 
-        return this.refreshPerson(event.personId, event.eventID, { type: 'resolver' }, keepAlive);
+        // The lock must reach the target system even without email: an unlocked account is worse than a missing email
+        return this.refreshPerson(event.personId, event.eventID, { type: 'resolver', onFailure: 'omit' }, keepAlive);
     }
 
     /** Persons holding the rolle at the organisation (or below it) may gain access through the affected Personenkontexte */
@@ -293,7 +305,7 @@ export class SchulconnexPushHandler {
                         affected.personId,
                         changes,
                         `${logPrefix}: person ${affected.personId}`,
-                        { type: 'resolver' },
+                        { type: 'resolver', onFailure: 'fail' },
                         keepAlive,
                     ),
             );
@@ -559,7 +571,19 @@ export class SchulconnexPushHandler {
             DomainError
         > = await this.emailResolverService.findEmailsBySpshPersons([personId]);
 
-        return emails.ok ? Ok(emails.value.get(personId)) : emails;
+        if (emails.ok) {
+            return Ok(emails.value.get(personId));
+        }
+
+        if (emailSource.onFailure === 'omit') {
+            this.logger.logUnknownAsWarning(
+                `Could not resolve email for person ${personId}, pushing without email`,
+                emails.error,
+            );
+            return Ok(undefined);
+        }
+
+        return emails;
     }
 
     private async runExclusiveForPerson(

@@ -1,12 +1,13 @@
 import { type EntityManager, RequestContext } from '@mikro-orm/core';
 import { ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, type Mock, type MockInstance, vi } from 'vitest';
 
 import { createMock, type DeepMocked } from '../../../../../test/utils/createMock.js';
 import { DoFactory } from '../../../../../test/utils/do-factory.js';
 import { DomainErrorMock } from '../../../../../test/utils/error.mock.js';
 import { ConfigTestModule, DatabaseTestModule, LoggingTestModule } from '../../../../../test/utils/index.js';
+import { ClassLogger } from '../../../../core/logging/class-logger.js';
 import { type ServerConfig } from '../../../../shared/config/index.js';
 import { type SchulconnexConfig } from '../../../../shared/config/schulconnex.config.js';
 import { type DomainError, SchulconnexPushError } from '../../../../shared/error/index.js';
@@ -622,6 +623,29 @@ describe('SchulconnexPushHandler', () => {
                 kontext,
                 userLocks,
                 email,
+            );
+        });
+
+        it('should push the lock without email when the email cannot be resolved', async () => {
+            const error: DomainError = new DomainErrorMock('resolver failed');
+            emailResolverServiceMock.findEmailsBySpshPersons.mockResolvedValueOnce(Err(error));
+            mockCurrent(kontext);
+            const warnSpy: MockInstance = vi.spyOn(module.get(ClassLogger), 'logUnknownAsWarning');
+
+            const result: Result<void, DomainError> = await sut.handleLocksForPersonChanged(
+                new LocksForPersonChangedEvent(personId, [], []),
+            );
+
+            expect(result).toEqual(Ok());
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                registry,
+                kontext,
+                userLocks,
+                undefined,
+            );
+            expect(warnSpy).toHaveBeenCalledWith(
+                `Could not resolve email for person ${personId}, pushing without email`,
+                error,
             );
         });
 
