@@ -188,8 +188,9 @@ export class SchulconnexPushHandler {
 
     /**
      * Persons holding the rolle at the organisation (or below it) may lose access through the affected
-     * Personenkontexte. Personenkontexte deleted together with the Rollenerweiterung are handled by their
-     * PersonenkontextUpdatedEvent, which records the service providers granted at that time.
+     * Personenkontexte. They are taken from the event, captured before the Rollenerweiterung was deleted, so
+     * Personenkontexte deleted meanwhile are deleted in the target system as well. Events without them (created
+     * before they were added) fall back to the current Personenkontexte.
      */
     @KafkaEventHandler(KafkaRollenerweiterungDeletedEvent)
     @EventHandler(RollenerweiterungDeletedEvent)
@@ -219,54 +220,91 @@ export class SchulconnexPushHandler {
         }
 
         const failures: unknown[] = [];
-        let afterPersonId: PersonID | undefined;
-        let batch: PersonWithPersonenkontextIds[];
+        const captured: Option<PersonWithPersonenkontextIds[]> =
+            event instanceof RollenerweiterungDeletedEvent ? event.affected : undefined;
 
-        do {
-            // eslint-disable-next-line no-await-in-loop
-            batch = await this.personenkontextRepo.findNonKlassenKontexteWithRolleInOrganisationTree(
-                event.organisationId,
-                event.rolleId,
-                this.maxBatchSize,
-                afterPersonId,
+        if (captured) {
+            failures.push(
+                ...(await this.pushAffectedPersons(
+                    captured,
+                    rollenerweiterungChange,
+                    registries,
+                    logPrefix,
+                    keepAlive,
+                )),
             );
+        } else {
+            let afterPersonId: PersonID | undefined;
+            let batch: PersonWithPersonenkontextIds[];
 
-            for (const affected of batch) {
-                // Created: the affected Personenkontexte may grant access now. Deleted: they may have lost it.
-                const change: RegistryChange =
-                    rollenerweiterungChange === 'created'
-                        ? { upsert: affected.personenkontextIds, removed: [] }
-                        : { upsert: [], removed: affected.personenkontextIds };
-                const changes: Map<SchulconnexPushRegistry<true>, RegistryChange> = new Map(
-                    registries.map((registry: SchulconnexPushRegistry<true>) => [registry, change]),
-                );
-
-                // Isolated ORM context per person, so the identity map does not grow across the whole fan-out
+            do {
                 // eslint-disable-next-line no-await-in-loop
-                const result: Result<void, DomainError> = await RequestContext.create(
-                    this.em,
-                    (): Promise<Result<void, DomainError>> =>
-                        this.pushChanges(
-                            affected.personId,
-                            changes,
-                            `${logPrefix}: person ${affected.personId}`,
-                            { type: 'resolver' },
-                            keepAlive,
-                        ),
+                batch = await this.personenkontextRepo.findNonKlassenKontexteWithRolleInOrganisationTree(
+                    event.organisationId,
+                    event.rolleId,
+                    this.maxBatchSize,
+                    afterPersonId,
                 );
-                keepAlive?.();
-
-                if (!result.ok) {
-                    failures.push(result.error);
-                }
-            }
-
-            afterPersonId = batch.at(-1)?.personId;
-        } while (batch.length >= this.maxBatchSize);
+                failures.push(
+                    // eslint-disable-next-line no-await-in-loop
+                    ...(await this.pushAffectedPersons(
+                        batch,
+                        rollenerweiterungChange,
+                        registries,
+                        logPrefix,
+                        keepAlive,
+                    )),
+                );
+                afterPersonId = batch.at(-1)?.personId;
+            } while (batch.length >= this.maxBatchSize);
+        }
 
         this.logger.info(`${logPrefix}: Processed event`);
 
         return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
+    }
+
+    /** Returns the failures, so the remaining persons are still processed */
+    private async pushAffectedPersons(
+        affectedPersons: PersonWithPersonenkontextIds[],
+        rollenerweiterungChange: RollenerweiterungChange,
+        registries: SchulconnexPushRegistry<true>[],
+        logPrefix: string,
+        keepAlive?: KeepAliveFn,
+    ): Promise<unknown[]> {
+        const failures: unknown[] = [];
+
+        for (const affected of affectedPersons) {
+            // Created: the affected Personenkontexte may grant access now. Deleted: they may have lost it.
+            const change: RegistryChange =
+                rollenerweiterungChange === 'created'
+                    ? { upsert: affected.personenkontextIds, removed: [] }
+                    : { upsert: [], removed: affected.personenkontextIds };
+            const changes: Map<SchulconnexPushRegistry<true>, RegistryChange> = new Map(
+                registries.map((registry: SchulconnexPushRegistry<true>) => [registry, change]),
+            );
+
+            // Isolated ORM context per person, so the identity map does not grow across the whole fan-out
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await RequestContext.create(
+                this.em,
+                (): Promise<Result<void, DomainError>> =>
+                    this.pushChanges(
+                        affected.personId,
+                        changes,
+                        `${logPrefix}: person ${affected.personId}`,
+                        { type: 'resolver' },
+                        keepAlive,
+                    ),
+            );
+            keepAlive?.();
+
+            if (!result.ok) {
+                failures.push(result.error);
+            }
+        }
+
+        return failures;
     }
 
     private async findRegistries(serviceProviderId: ServiceProviderID): Promise<SchulconnexPushRegistry<true>[]> {

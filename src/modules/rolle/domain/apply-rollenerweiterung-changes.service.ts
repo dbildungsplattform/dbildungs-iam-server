@@ -5,7 +5,12 @@ import { ClassLogger } from '../../../core/logging/class-logger.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../shared/events/rollenerweiterung-created.event.js';
-import { RollenerweiterungDeletedEvent } from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import {
+    createRollenerweiterungDeletedEventParts,
+    RollenerweiterungAffectedPerson,
+    RollenerweiterungDeletedEvent,
+} from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { DomainError, EntityNotFoundError, MissingPermissionsError } from '../../../shared/error/index.js';
 import { IPersonPermissions } from '../../../shared/permissions/person-permissions.interface.js';
 import { OrganisationID, RolleID, ServiceProviderID } from '../../../shared/types/aggregate-ids.types.js';
@@ -83,6 +88,7 @@ export class ApplyRollenerweiterungService {
         private readonly rolleRepo: RolleRepo,
         private readonly rollenerweiterungRepo: InternalRollenerweiterungRepo,
         private readonly eventService: EventRoutingLegacyKafkaService,
+        private readonly personenkontextRepo: DBiamPersonenkontextRepo,
     ) {}
 
     public async applyRollenerweiterungChangesForRolle(
@@ -582,6 +588,13 @@ export class ApplyRollenerweiterungService {
         errorId,
         errorIdType,
     }: RemoveRollenerweiterungParams): Promise<RollenerweiterungOperationResult> {
+        // Captured before deleting, as the Personenkontexte may be deleted before the event is processed
+        const affected: RollenerweiterungAffectedPerson[] =
+            await this.personenkontextRepo.findAllNonKlassenKontexteWithRolleInOrganisationTree(
+                organisationId,
+                rolleId,
+            );
+
         const result: Result<null, DomainError> = await this.rollenerweiterungRepo.deleteByComposedId({
             organisationId,
             rolleId,
@@ -589,9 +602,29 @@ export class ApplyRollenerweiterungService {
         });
 
         if (result.ok) {
-            this.eventService.publish(
-                new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
-                new KafkaRollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
+            this.eventService.publishMultiple(
+                createRollenerweiterungDeletedEventParts(
+                    affected,
+                    (chunk: RollenerweiterungAffectedPerson[], part: number, parts: number) =>
+                        new RollenerweiterungDeletedEvent(
+                            organisationId,
+                            rolleId,
+                            serviceProviderId,
+                            chunk,
+                            part,
+                            parts,
+                        ),
+                ).map((legacyEvent: RollenerweiterungDeletedEvent) => ({
+                    legacyEvent,
+                    kafkaEvent: new KafkaRollenerweiterungDeletedEvent(
+                        organisationId,
+                        rolleId,
+                        serviceProviderId,
+                        legacyEvent.affected,
+                        legacyEvent.part,
+                        legacyEvent.parts,
+                    ),
+                })),
             );
         }
 

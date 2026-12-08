@@ -756,6 +756,54 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 
+            it('should delete captured contexts that no longer exist, without looking up affected persons', async () => {
+                // Rollenerweiterung A deleted first, then Personenkontext X: X is gone, but captured in the event
+                const event: RollenerweiterungDeletedEvent = new RollenerweiterungDeletedEvent(
+                    organisationId,
+                    rolleId,
+                    serviceProviderId,
+                    [affected(personId, kontext.personenkontext.id)],
+                    1,
+                    1,
+                );
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(event);
+
+                expect(result).toEqual(Ok());
+                expect(
+                    personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree,
+                ).not.toHaveBeenCalled();
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    personId,
+                    kontext.personenkontext.id,
+                );
+                expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, personId);
+            });
+
+            it('should only delete captured contexts that lost access and keep the person while access remains', async () => {
+                const event: RollenerweiterungDeletedEvent = new RollenerweiterungDeletedEvent(
+                    organisationId,
+                    rolleId,
+                    serviceProviderId,
+                    [affected(personId, kontext.personenkontext.id, otherKontext.personenkontext.id)],
+                    1,
+                    1,
+                );
+                // otherKontext still grants access, e.g. directly or through another Rollenerweiterung
+                mockCurrent(otherKontext);
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(event);
+
+                expect(result).toEqual(Ok());
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    personId,
+                    kontext.personenkontext.id,
+                );
+                expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+            });
+
             it('should keep contexts that still grant access otherwise', async () => {
                 personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce([
                     affected(personId, kontext.personenkontext.id),

@@ -797,6 +797,29 @@ export class DBiamPersonenkontextRepo {
         return result;
     }
 
+    /** All pages of findNonKlassenKontexteWithRolleInOrganisationTree */
+    public async findAllNonKlassenKontexteWithRolleInOrganisationTree(
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+        pageSize: number = 1000,
+    ): Promise<PersonWithPersonenkontextIds[]> {
+        const result: PersonWithPersonenkontextIds[] = [];
+        let page: PersonWithPersonenkontextIds[];
+
+        do {
+            // eslint-disable-next-line no-await-in-loop
+            page = await this.findNonKlassenKontexteWithRolleInOrganisationTree(
+                organisationId,
+                rolleId,
+                pageSize,
+                result.at(-1)?.personId,
+            );
+            result.push(...page);
+        } while (page.length >= pageSize);
+
+        return result;
+    }
+
     /**
      * Persons with their non-Klasse Personenkontexte holding the rolle at the organisation or at any organisation
      * below it (administriert_von), i.e. the Personenkontexte a Rollenerweiterung at this organisation applies to.

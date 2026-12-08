@@ -166,5 +166,39 @@ describe('ItsLearningRollenerweiterungEventHandler', () => {
                 keepAlive,
             );
         });
+
+        it('should sync for the first part of a split deletion', async () => {
+            const event: RollenerweiterungDeletedEvent = new RollenerweiterungDeletedEvent(
+                'orga-id',
+                'rolle-id',
+                itslearningProvider.id,
+                [],
+                1,
+                2,
+            );
+            serviceProviderRepoMock.findById.mockResolvedValueOnce(itslearningProvider);
+            personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree.mockResolvedValueOnce(['p1']);
+
+            await sut.rollenerweiterungDeletedEventHandler(event, keepAlive);
+
+            expect(syncEventHandlerMock.personExternalSystemSyncBatch).toHaveBeenCalledOnce();
+        });
+
+        it('should skip further parts of a split deletion, as the first part already synced all persons', async () => {
+            const event: RollenerweiterungDeletedEvent = new RollenerweiterungDeletedEvent(
+                'orga-id',
+                'rolle-id',
+                itslearningProvider.id,
+                [],
+                2,
+                2,
+            );
+
+            await sut.rollenerweiterungDeletedEventHandler(event, keepAlive);
+
+            expect(serviceProviderRepoMock.findById).not.toHaveBeenCalled();
+            expect(syncEventHandlerMock.personExternalSystemSyncBatch).not.toHaveBeenCalled();
+            expect(loggerMock.info).toHaveBeenCalledWith(expect.stringContaining('Part 2/2'));
+        });
     });
 });

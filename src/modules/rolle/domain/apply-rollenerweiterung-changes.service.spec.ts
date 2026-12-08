@@ -3,6 +3,12 @@ import { Test, type TestingModule } from '@nestjs/testing';
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EventRoutingLegacyKafkaService } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
+import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
+import {
+    ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS,
+    type RollenerweiterungDeletedEvent,
+} from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { createPersonPermissionsMock } from '../../../../test/utils/auth.mock.js';
 import { createMock, type DeepMocked } from '../../../../test/utils/createMock.js';
 import { DoFactory } from '../../../../test/utils/do-factory.js';
@@ -34,6 +40,7 @@ describe('ApplyRollenerweiterungChangesService', () => {
     let serviceProviderRepoMock: DeepMocked<ServiceProviderRepo>;
     let rollenerweiterungRepoMock: DeepMocked<InternalRollenerweiterungRepo>;
     let eventServiceMock: DeepMocked<EventRoutingLegacyKafkaService>;
+    let personenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
 
     beforeAll(async () => {
         const module: TestingModule = await Test.createTestingModule({
@@ -59,6 +66,10 @@ describe('ApplyRollenerweiterungChangesService', () => {
                     provide: EventRoutingLegacyKafkaService,
                     useValue: createMock<EventRoutingLegacyKafkaService>(EventRoutingLegacyKafkaService),
                 },
+                {
+                    provide: DBiamPersonenkontextRepo,
+                    useValue: createMock<DBiamPersonenkontextRepo>(DBiamPersonenkontextRepo),
+                },
                 ApplyRollenerweiterungService,
             ],
         }).compile();
@@ -69,10 +80,12 @@ describe('ApplyRollenerweiterungChangesService', () => {
         eventServiceMock = module.get(EventRoutingLegacyKafkaService);
         serviceProviderRepoMock = module.get(ServiceProviderRepo);
         rollenerweiterungRepoMock = module.get(InternalRollenerweiterungRepo);
+        personenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
     }, DEFAULT_TIMEOUT_FOR_TESTCONTAINERS);
 
     beforeEach(() => {
         vi.resetAllMocks();
+        personenkontextRepoMock.findAllNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValue([]);
     });
 
     function createPermissions(
@@ -224,17 +237,84 @@ describe('ApplyRollenerweiterungChangesService', () => {
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
             );
-            expect(eventServiceMock.publish).toHaveBeenCalledWith(
-                expect.objectContaining({
+            expect(eventServiceMock.publishMultiple).toHaveBeenCalledWith([
+                {
+                    legacyEvent: expect.objectContaining({
+                        organisationId,
+                        rolleId,
+                        serviceProviderId: serviceProviderIdToRemove,
+                        affected: [],
+                        part: 1,
+                        parts: 1,
+                    }) as unknown,
+                    kafkaEvent: expect.objectContaining({
+                        organisationId,
+                        rolleId,
+                        serviceProviderId: serviceProviderIdToRemove,
+                        affected: [],
+                        part: 1,
+                        parts: 1,
+                    }) as unknown,
+                },
+            ]);
+        });
+
+        it('should capture the affected persons before deleting and split them into event parts', async () => {
+            const organisationId: string = faker.string.uuid();
+            const rolleId: string = faker.string.uuid();
+            const serviceProviderId: string = faker.string.uuid();
+            const affected: { personId: string; personenkontextIds: string[] }[] = Array.from(
+                { length: ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS + 1 },
+                (_: unknown, i: number) => ({ personId: `person-${i}`, personenkontextIds: [`kontext-${i}`] }),
+            );
+            organisationRepoMock.findById.mockResolvedValueOnce(
+                DoFactory.createOrganisation(true, { id: organisationId }),
+            );
+            rolleRepoMock.findByIds.mockResolvedValueOnce(
+                new Map([[rolleId, DoFactory.createRolle(true, { id: rolleId })]]),
+            );
+            rollenerweiterungRepoMock.findManyByOrganisationAndRolle.mockResolvedValueOnce([
+                createPersistedRollenerweiterung(organisationId, rolleId, serviceProviderId),
+            ]);
+            serviceProviderRepoMock.findByIds.mockResolvedValueOnce(
+                new Map([[serviceProviderId, DoFactory.createServiceProvider(true, { id: serviceProviderId })]]),
+            );
+            personenkontextRepoMock.findAllNonKlassenKontexteWithRolleInOrganisationTree.mockResolvedValueOnce(
+                affected,
+            );
+            rollenerweiterungRepoMock.deleteByComposedId.mockResolvedValueOnce(Ok(null));
+
+            const result: Result<null, ApplyRollenerweiterungError | EntityNotFoundError | MissingPermissionsError> =
+                await service.applyRollenerweiterungChangesForRolle(
                     organisationId,
                     rolleId,
-                    serviceProviderId: serviceProviderIdToRemove,
-                }),
-                expect.objectContaining({
-                    organisationId,
-                    rolleId,
-                    serviceProviderId: serviceProviderIdToRemove,
-                }),
+                    {
+                        addErweiterungenForServiceProviderIds: [],
+                        removeErweiterungenForServiceProviderIds: [serviceProviderId],
+                    },
+                    createPermissions(),
+                );
+
+            expect(result.ok).toBe(true);
+            expect(personenkontextRepoMock.findAllNonKlassenKontexteWithRolleInOrganisationTree).toHaveBeenCalledWith(
+                organisationId,
+                rolleId,
+            );
+            expect(personenkontextRepoMock.findAllNonKlassenKontexteWithRolleInOrganisationTree).toHaveBeenCalledBefore(
+                rollenerweiterungRepoMock.deleteByComposedId,
+            );
+            const [pairs]: [
+                { legacyEvent: RollenerweiterungDeletedEvent; kafkaEvent: RollenerweiterungDeletedEvent }[],
+            ] = eventServiceMock.publishMultiple.mock.calls[0] as unknown as [
+                { legacyEvent: RollenerweiterungDeletedEvent; kafkaEvent: RollenerweiterungDeletedEvent }[],
+            ];
+            expect(pairs).toHaveLength(2);
+            expect(pairs[0]!.legacyEvent.affected).toEqual(
+                affected.slice(0, ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS),
+            );
+            expect(pairs[1]!.kafkaEvent).toBeInstanceOf(KafkaRollenerweiterungDeletedEvent);
+            expect(pairs[1]!.kafkaEvent).toEqual(
+                expect.objectContaining({ affected: affected.slice(-1), part: 2, parts: 2 }),
             );
         });
 

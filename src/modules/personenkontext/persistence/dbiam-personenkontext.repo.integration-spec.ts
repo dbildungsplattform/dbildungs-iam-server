@@ -1158,6 +1158,45 @@ describe('dbiam Personenkontext Repo', () => {
         });
     });
 
+    describe('findAllNonKlassenKontexteWithRolleInOrganisationTree', () => {
+        it('should return the kontexte of all pages', async () => {
+            const rolle: Rolle<true> = await createRolle();
+            const school: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+            const persons: Person<true>[] = [await createPerson(), await createPerson(), await createPerson()];
+            const kontexte: Personenkontext<true>[] = [];
+            for (const person of persons) {
+                kontexte.push(
+                    // eslint-disable-next-line no-await-in-loop
+                    await personenkontextRepoInternal.save(
+                        createPersonenkontext(false, {
+                            rolleId: rolle.id,
+                            personId: person.id,
+                            organisationId: school.id,
+                        }),
+                    ),
+                );
+            }
+
+            const result: PersonWithPersonenkontextIds[] =
+                await sut.findAllNonKlassenKontexteWithRolleInOrganisationTree(school.id, rolle.id, 2);
+
+            expect(result).toEqual(
+                kontexte
+                    .map((kontext: Personenkontext<true>) => ({
+                        personId: kontext.personId,
+                        personenkontextIds: [kontext.id],
+                    }))
+                    .sort((a: PersonWithPersonenkontextIds, b: PersonWithPersonenkontextIds) =>
+                        a.personId < b.personId ? -1 : 1,
+                    ),
+            );
+        });
+    });
+
     describe('findNonKlassenKontexteWithRolleInOrganisationTree', () => {
         it('should return non-class kontexte with the rolle at the organisation and all organisations below it', async () => {
             const rolle: Rolle<true> = await createRolle();
