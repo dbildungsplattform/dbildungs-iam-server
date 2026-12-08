@@ -71,6 +71,18 @@ export class DatabaseTestModule implements OnModuleDestroy {
     public static async setupDatabase(orm: MikroORM): Promise<void> {
         await orm.em.getConnection().execute('CREATE EXTENSION IF NOT EXISTS pg_trgm');
         await orm.schema.create();
+        // Created by Migration20261208064500-S, which is not part of the entity-based schema
+        await orm.em.getConnection().execute(`
+            CREATE OR REPLACE FUNCTION schulconnex_push_registry_set_updated_at() RETURNS trigger AS $$
+            BEGIN
+                NEW.updated_at = now();
+                RETURN NEW;
+            END;
+            $$ LANGUAGE plpgsql;
+            CREATE TRIGGER schulconnex_push_registry_set_updated_at
+            BEFORE UPDATE ON schulconnex_push_registry
+            FOR EACH ROW EXECUTE FUNCTION schulconnex_push_registry_set_updated_at();
+        `);
     }
 
     public static async clearDatabase(orm: MikroORM): Promise<void> {

@@ -3560,6 +3560,23 @@
           "enumItems": [],
           "mappedType": "uuid"
         },
+        "max_concurrent_requests": {
+          "name": "max_concurrent_requests",
+          "type": "int",
+          "unsigned": false,
+          "autoincrement": false,
+          "primary": false,
+          "nullable": false,
+          "unique": false,
+          "length": null,
+          "precision": null,
+          "scale": null,
+          "default": "10",
+          "comment": null,
+          "collation": null,
+          "enumItems": [],
+          "mappedType": "integer"
+        },
         "service_provider_id": {
           "name": "service_provider_id",
           "type": "uuid",
@@ -3593,23 +3610,6 @@
           "collation": null,
           "enumItems": [],
           "mappedType": "datetime"
-        },
-        "max_concurrent_requests": {
-          "name": "max_concurrent_requests",
-          "type": "int",
-          "unsigned": false,
-          "autoincrement": false,
-          "primary": false,
-          "nullable": false,
-          "unique": false,
-          "length": null,
-          "precision": null,
-          "scale": null,
-          "default": "10",
-          "comment": null,
-          "collation": null,
-          "enumItems": [],
-          "mappedType": "integer"
         }
       },
       "indexes": [
@@ -3628,11 +3628,21 @@
         {
           "name": "schulconnex_push_registry_max_concurrent_requests_check",
           "expression": "max_concurrent_requests > 0",
-          "definition": "check (max_concurrent_requests > 0)",
+          "definition": "CHECK ((max_concurrent_requests > 0))",
           "columnName": "max_concurrent_requests"
         }
       ],
-      "triggers": [],
+      "triggers": [
+        {
+          "name": "schulconnex_push_registry_set_updated_at",
+          "timing": "before",
+          "events": [
+            "update"
+          ],
+          "forEach": "row",
+          "body": ""
+        }
+      ],
       "foreignKeys": {
         "schulconnex_push_registry_service_provider_id_foreign": {
           "columnNames": [
