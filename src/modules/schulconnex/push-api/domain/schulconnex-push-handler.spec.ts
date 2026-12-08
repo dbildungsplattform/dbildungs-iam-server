@@ -386,33 +386,86 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
             });
 
-            it('should stop pushing and deleting when pushing a context fails', async () => {
+            it('should push the remaining contexts and delete removed ones when pushing a context fails', async () => {
                 const error: DomainError = new DomainErrorMock('kontext failed');
-                adapterMock.upsertPersonenkontext.mockResolvedValueOnce(Err(error));
-                mockCurrent(kontext, otherKontext);
+                const thirdKontext: KontextWithOrgaAndRolle = createKontext('kontext-3');
+                adapterMock.upsertPersonenkontext.mockResolvedValueOnce(Ok()).mockResolvedValueOnce(Err(error));
+                mockCurrent(kontext, otherKontext, thirdKontext);
                 const event: PersonenkontextUpdatedEvent = createUpdatedEvent(
-                    [createKontextData(kontext.personenkontext.id), createKontextData(otherKontext.personenkontext.id)],
+                    [
+                        createKontextData(kontext.personenkontext.id),
+                        createKontextData(otherKontext.personenkontext.id),
+                        createKontextData(thirdKontext.personenkontext.id),
+                    ],
                     [createKontextData('removed-kontext')],
                 );
 
                 const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
 
                 expectFailure(result, event, [error]);
-                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
-                expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledTimes(3);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenLastCalledWith(
+                    registry,
+                    thirdKontext,
+                    userLocks,
+                    email,
+                );
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    personId,
+                    'removed-kontext',
+                );
             });
 
-            it('should not delete the person when deleting a context fails', async () => {
-                const error: DomainError = new DomainErrorMock('delete failed');
-                adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(error));
+            it('should still delete removed contexts when pushing the person fails', async () => {
+                const error: DomainError = new DomainErrorMock('person failed');
+                adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+                mockCurrent(kontext);
                 const event: PersonenkontextUpdatedEvent = createUpdatedEvent(
-                    [],
                     [createKontextData(kontext.personenkontext.id)],
+                    [createKontextData('removed-kontext')],
                 );
 
                 const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
 
                 expectFailure(result, event, [error]);
+                expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledOnce();
+            });
+
+            it('should combine several failures of a registry into one error', async () => {
+                const pushError: DomainError = new DomainErrorMock('kontext failed');
+                const deleteError: DomainError = new DomainErrorMock('delete failed');
+                adapterMock.upsertPersonenkontext.mockResolvedValueOnce(Err(pushError));
+                adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(deleteError));
+                mockCurrent(kontext);
+                const event: PersonenkontextUpdatedEvent = createUpdatedEvent(
+                    [createKontextData(kontext.personenkontext.id)],
+                    [createKontextData('removed-kontext')],
+                );
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expectFailure(result, event, [
+                    new SchulconnexPushError(`Push for person ${personId} to registry ${registry.id} failed`, [
+                        pushError,
+                        deleteError,
+                    ]),
+                ]);
+            });
+
+            it('should delete the other contexts but not the person when deleting a context fails', async () => {
+                const error: DomainError = new DomainErrorMock('delete failed');
+                adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(error));
+                const event: PersonenkontextUpdatedEvent = createUpdatedEvent(
+                    [],
+                    [createKontextData(kontext.personenkontext.id), createKontextData(otherKontext.personenkontext.id)],
+                );
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expectFailure(result, event, [error]);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledTimes(2);
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 
@@ -567,6 +620,31 @@ describe('SchulconnexPushHandler', () => {
             expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
                 registry,
                 kontext,
+                userLocks,
+                email,
+            );
+        });
+
+        it('should push the remaining contexts when one of them fails', async () => {
+            const error: DomainError = new DomainErrorMock('kontext failed');
+            adapterMock.upsertPersonenkontext.mockResolvedValueOnce(Err(error));
+            mockCurrent(kontext, otherKontext);
+            const event: LocksForPersonChangedEvent = new LocksForPersonChangedEvent(personId, [], []);
+
+            const result: Result<void, DomainError> = await sut.handleLocksForPersonChanged(event);
+
+            expect(result).toEqual(
+                Err(
+                    new SchulconnexPushError(
+                        `[EventID: ${event.eventID}] Schulconnex push for person ${personId} failed`,
+                        [error],
+                    ),
+                ),
+            );
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenLastCalledWith(
+                registry,
+                otherKontext,
                 userLocks,
                 email,
             );

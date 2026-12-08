@@ -367,6 +367,7 @@ export class SchulconnexPushHandler {
     /**
      * The person is pushed before its Personenkontexte, as it may be unknown to the target system (upserts are
      * idempotent). It is deleted when a removed Personenkontext was its last one with access.
+     * Personenkontexte are handled independently: a failing one does not prevent pushing or deleting the others.
      */
     private async pushChangeToRegistry(
         personId: PersonID,
@@ -391,43 +392,49 @@ export class SchulconnexPushHandler {
                 : current.filter((kontext: KontextWithOrgaAndRolle) => upsertIds.has(kontext.personenkontext.id));
         const toDelete: PersonenkontextID[] = change.removed.filter((id: PersonenkontextID) => !currentIds.has(id));
 
-        if (toUpsert.length > 0) {
-            const result: Result<void, DomainError> = await this.upsertKontexte(
-                registry,
-                toUpsert,
-                change.upsert !== 'all',
-                loadPushData,
-                keepAlive,
-            );
+        const errors: DomainError[] = [
+            ...(await this.upsertKontexte(registry, toUpsert, change.upsert !== 'all', loadPushData, keepAlive)),
+            ...(await this.deleteKontexte(personId, registry, toDelete, current.length === 0, keepAlive)),
+        ];
 
-            if (!result.ok) {
-                return result;
-            }
+        if (errors.length === 0) {
+            return Ok();
         }
 
-        return this.deleteKontexte(personId, registry, toDelete, current.length === 0, keepAlive);
+        return Err(
+            errors.length === 1
+                ? errors[0]!
+                : new SchulconnexPushError(`Push for person ${personId} to registry ${registry.id} failed`, errors),
+        );
     }
 
+    /** Returns the errors; without the person in the target system, its Personenkontexte are not pushed */
     private async upsertKontexte(
         registry: SchulconnexPushRegistry<true>,
         kontexte: KontextWithOrgaAndRolle[],
         upsertPerson: boolean,
         loadPushData: () => Promise<Result<PushData, DomainError>>,
         keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
+    ): Promise<DomainError[]> {
+        if (kontexte.length === 0) {
+            return [];
+        }
+
         const data: Result<PushData, DomainError> = await loadPushData();
 
         if (!data.ok) {
-            return data;
+            return [data.error];
         }
 
         if (upsertPerson) {
             const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, data.value.person);
             keepAlive?.();
             if (!result.ok) {
-                return result;
+                return [result.error];
             }
         }
+
+        const errors: DomainError[] = [];
 
         for (const kontext of kontexte) {
             // eslint-disable-next-line no-await-in-loop
@@ -439,23 +446,30 @@ export class SchulconnexPushHandler {
             );
             keepAlive?.();
             if (!result.ok) {
-                return result;
+                errors.push(result.error);
+                this.logger.logUnknownAsError(
+                    `Could not push Personenkontext ${kontext.personenkontext.id} to registry ${registry.id}`,
+                    result.error,
+                );
             }
         }
 
-        return Ok();
+        return errors;
     }
 
+    /** Returns the errors; the person is only deleted if all its Personenkontexte were deleted */
     private async deleteKontexte(
         personId: PersonID,
         registry: SchulconnexPushRegistry<true>,
         kontextIds: PersonenkontextID[],
         deletePerson: boolean,
         keepAlive?: KeepAliveFn,
-    ): Promise<Result<void, DomainError>> {
+    ): Promise<DomainError[]> {
         if (kontextIds.length === 0) {
-            return Ok();
+            return [];
         }
+
+        const errors: DomainError[] = [];
 
         for (const personenkontextId of kontextIds) {
             // eslint-disable-next-line no-await-in-loop
@@ -466,18 +480,22 @@ export class SchulconnexPushHandler {
             );
             keepAlive?.();
             if (!result.ok) {
-                return result;
+                errors.push(result.error);
+                this.logger.logUnknownAsError(
+                    `Could not delete Personenkontext ${personenkontextId} from registry ${registry.id}`,
+                    result.error,
+                );
             }
         }
 
-        if (!deletePerson) {
-            return Ok();
+        if (!deletePerson || errors.length > 0) {
+            return errors;
         }
 
         const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, personId);
         keepAlive?.();
 
-        return result;
+        return result.ok ? [] : [result.error];
     }
 
     private collectAndLogFailures(
