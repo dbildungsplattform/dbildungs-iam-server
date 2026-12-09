@@ -20,13 +20,13 @@ import { AuthenticationApiModule } from '../modules/authentication/authenticatio
 import { PermissionsInterceptor } from '../modules/authentication/services/permissions.interceptor.js';
 import { SessionAccessTokenMiddleware } from '../modules/authentication/services/session-access-token.middleware.js';
 import { CronModule } from '../modules/cron/cron.module.js';
+import { EmailMicroserviceModule } from '../modules/email-microservice/email-microservice.module.js';
 import { EmailModule } from '../modules/email/email.module.js';
 import { HealthModule } from '../modules/health/health.module.js';
 import { ImportApiModule } from '../modules/import/import-api.module.js';
 import { ItsLearningModule } from '../modules/itslearning/itslearning.module.js';
 import { KeycloakAdministrationModule } from '../modules/keycloak-administration/keycloak-administration.module.js';
 import { KeycloakConfigModule } from '../modules/keycloak-administration/keycloak-config.module.js';
-import { KeycloakHandlerModule } from '../modules/keycloak-handler/keycloak-handler.module.js';
 import { MeldungModule } from '../modules/meldung/meldung.module.js';
 import { ReporterModule } from '../modules/metrics/reporter/reporter.module.js';
 import { OrganisationApiModule } from '../modules/organisation/organisation-api.module.js';
@@ -160,9 +160,9 @@ import { ErrorModule } from '../shared/error/error.module.js';
         ItsLearningModule,
         LdapModule,
         EmailModule,
+        EmailMicroserviceModule,
         OxModule,
         PrivacyIdeaAdministrationModule,
-        KeycloakHandlerModule,
         CronModule,
         ImportApiModule,
         ReporterModule,
