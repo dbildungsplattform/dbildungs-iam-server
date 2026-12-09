@@ -1,6 +1,51 @@
-/* v8 ignore file @preserv */
-// apparently v8 does not cover empty classes like this one, even though they are used in tests, so we have to ignore this file for coverage purposes.
-// is this class necessary or should we remove it? There are more like this.
-import { CommonCreateUpdateOrganisationBodyParams } from './common-create-update.body.params.js';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { IsEnum, IsOptional, IsString, IsUUID } from 'class-validator';
+import {
+    OrganisationsTyp,
+    OrganisationsTypName,
+    Traegerschaft,
+    TraegerschaftTypName,
+} from '../domain/organisation.enums.js';
 
-export class CreateOrganisationBodyParams extends CommonCreateUpdateOrganisationBodyParams {}
+export class CreateOrganisationBodyParams {
+    @IsUUID()
+    @ApiProperty({ required: true })
+    public readonly administriertVon!: string;
+
+    @IsUUID()
+    @ApiProperty({ required: true })
+    public readonly zugehoerigZu!: string;
+
+    @IsOptional()
+    @IsString()
+    @ApiPropertyOptional({ description: 'Only allowed for SCHULE. Required when creating a SCHULE.' })
+    public readonly kennung?: string;
+
+    @IsString()
+    @ApiProperty({ required: true })
+    public readonly name!: string;
+
+    @IsOptional()
+    @IsString()
+    @ApiPropertyOptional()
+    public readonly namensergaenzung?: string;
+
+    @IsOptional()
+    @IsString()
+    @ApiPropertyOptional()
+    public readonly kuerzel?: string;
+
+    @IsEnum(OrganisationsTyp)
+    @ApiProperty({ enum: OrganisationsTyp, enumName: OrganisationsTypName, required: true })
+    public readonly typ!: OrganisationsTyp;
+
+    @IsEnum(Traegerschaft)
+    @ApiProperty({ enum: Traegerschaft, enumName: TraegerschaftTypName, required: false })
+    @IsOptional()
+    public traegerschaft?: Traegerschaft;
+
+    @IsOptional()
+    @IsString()
+    @ApiPropertyOptional()
+    public readonly emailAdress?: string;
+}

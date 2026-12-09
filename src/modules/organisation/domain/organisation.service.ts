@@ -66,17 +66,8 @@ import { SchultraegerQuelleSchuleZielTraegerError } from '../specification/relat
 import { SchultraegerSchuleHatExaktEinenTraegerError } from '../specification/relations/error/schultraeger-schule-hat-exakt-einen-traeger.error.js';
 import { SchultraegerSchuleUndTraegerSelberBaumError } from '../specification/relations/error/schultraeger-schule-und-traeger-selber-baum.error.js';
 
-export type UpdateOrganisationData = Pick<
-    Organisation<true>,
-    | 'id'
-    | 'administriertVon'
-    | 'zugehoerigZu'
-    | 'name'
-    | 'namensergaenzung'
-    | 'kuerzel'
-    | 'traegerschaft'
-    | 'emailAdress'
->;
+export type UpdateOrganisationData = Pick<Organisation<true>, 'id'> &
+    Partial<Pick<Organisation<true>, 'name' | 'emailAdress' | 'version'>>;
 
 @Injectable()
 export class OrganisationService {
@@ -120,34 +111,7 @@ export class OrganisationService {
         }
     }
 
-    private async logUpdate(
-        permissions: IPersonPermissions,
-        organisation: Organisation<boolean>,
-        error?: Error,
-    ): Promise<void> {
-        if (organisation.typ === OrganisationsTyp.KLASSE) {
-            if (organisation.zugehoerigZu) {
-                const school: Option<Organisation<true>> = await this.organisationRepo.findById(
-                    organisation.zugehoerigZu,
-                );
-                let schoolName: string = 'SCHOOL_NOT_FOUND';
-                if (school) {
-                    if (school.name) {
-                        schoolName = school.name;
-                    }
-                }
-
-                if (error) {
-                    this.logger.error(
-                        `Admin: ${permissions.personFields.id}) hat versucht eine Klasse ${organisation.name} (${schoolName}) zu verändern. Fehler: ${error.message}`,
-                    );
-                } else {
-                    this.logger.info(
-                        `Admin: ${permissions.personFields.id}) hat eine Klasse geändert: ${organisation.name} (${schoolName}).`,
-                    );
-                }
-            }
-        }
+    private logSchoolUpdate(permissions: IPersonPermissions, organisation: Organisation<boolean>, error?: Error): void {
         if (organisation.typ === OrganisationsTyp.SCHULE) {
             if (error) {
                 this.logger.error(
@@ -242,71 +206,100 @@ export class OrganisationService {
             return permissionErrorResult;
         }
 
-        this.applyChangesToOrganisation(organisationDo, updateData, organisationDo);
+        if (updateData.emailAdress !== undefined && organisationDo.typ !== OrganisationsTyp.SCHULE) {
+            return { ok: false, error: new EmailAdressOnOrganisationTypError() };
+        }
+        if (organisationDo.typ === OrganisationsTyp.KLASSE || organisationDo.typ === OrganisationsTyp.TRAEGER) {
+            return this.renameKlasseOrTraeger(organisationDo, updateData, permissions);
+        }
+        return this.updateOrganisationDetails(organisationDo, updateData, permissions);
+    }
+
+    private async renameKlasseOrTraeger(
+        organisationDo: Organisation<true>,
+        updateData: UpdateOrganisationData,
+        permissions: IPersonPermissions,
+    ): Promise<Result<Organisation<true>, DomainError>> {
+        if (updateData.name === undefined) {
+            return { ok: false, error: new EntityCouldNotBeUpdated('Organisation', organisationDo.id) };
+        }
+        if (organisationDo.typ === OrganisationsTyp.KLASSE) {
+            if (!NameValidator.hasLetterOrNumber(updateData.name)) {
+                return { ok: false, error: new KlasseWithoutNumberOrLetterError() };
+            }
+            if (!(await new KlasseNurVonSchuleAdministriert(this.organisationRepo).isSatisfiedBy(organisationDo))) {
+                return { ok: false, error: new KlasseNurVonSchuleAdministriertError(organisationDo.id) };
+            }
+        }
+        const renamed: Organisation<true> | DomainError = await this.organisationRepo.updateOrganisationName(
+            organisationDo.id,
+            updateData.name,
+            updateData.version ?? organisationDo.version,
+            permissions,
+        );
+        return renamed instanceof DomainError ? { ok: false, error: renamed } : { ok: true, value: renamed };
+    }
+
+    private async updateOrganisationDetails(
+        organisationDo: Organisation<true>,
+        updateData: UpdateOrganisationData,
+        permissions: IPersonPermissions,
+    ): Promise<Result<Organisation<true>, DomainError>> {
+        if (updateData.name !== undefined) {
+            organisationDo.name = updateData.name;
+        }
+        if (updateData.emailAdress !== undefined) {
+            organisationDo.emailAdress = updateData.emailAdress;
+        }
+        if (updateData.version !== undefined) {
+            organisationDo.setVersionForUpdate(updateData.version);
+        }
+        organisationDo.updatedAt = new Date();
 
         const cycleError: DomainError | undefined = await this.validateOrganisationCycles(organisationDo);
         if (cycleError) {
-            await this.logUpdate(permissions, organisationDo, cycleError);
+            this.logSchoolUpdate(permissions, organisationDo, cycleError);
             return { ok: false, error: cycleError };
         }
 
         const referenceError: DomainError | undefined = await this.validateOrganisationReferences(organisationDo);
         if (referenceError) {
-            await this.logUpdate(permissions, organisationDo, referenceError);
+            this.logSchoolUpdate(permissions, organisationDo, referenceError);
             return { ok: false, error: referenceError };
         }
 
         const validationError: DomainError | undefined = await this.validateOrganisation(organisationDo);
         if (validationError) {
-            await this.logUpdate(permissions, organisationDo, validationError);
+            this.logSchoolUpdate(permissions, organisationDo, validationError);
             return { ok: false, error: validationError };
         }
 
         const schulSpecificationsError: DomainError | undefined =
             await this.validateSchulSpecifications(organisationDo);
         if (schulSpecificationsError) {
-            await this.logUpdate(permissions, organisationDo, schulSpecificationsError);
+            this.logSchoolUpdate(permissions, organisationDo, schulSpecificationsError);
             return { ok: false, error: schulSpecificationsError };
         }
 
         const behoerdenResult: Result<void, DomainError> = await this.validateBehoerdenSpecifications(organisationDo);
         if (!behoerdenResult.ok) {
-            await this.logUpdate(permissions, organisationDo, behoerdenResult.error);
+            this.logSchoolUpdate(permissions, organisationDo, behoerdenResult.error);
             return { ok: false, error: behoerdenResult.error };
         }
 
         const organisation: Organisation<true> | OrganisationSpecificationError =
             await this.organisationRepo.save(organisationDo);
         if (organisation instanceof Organisation) {
-            await this.logUpdate(permissions, organisation);
+            this.logSchoolUpdate(permissions, organisation);
             return { ok: true, value: organisation };
         }
 
         const error: DomainError = new EntityCouldNotBeUpdated(`Organization could not be updated`, organisationDo.id);
-        await this.logUpdate(permissions, organisationDo, error);
+        this.logSchoolUpdate(permissions, organisationDo, error);
         return {
             ok: false,
             error: error,
         };
-    }
-
-    private applyChangesToOrganisation(
-        organisation: Organisation<true>,
-        updateData: UpdateOrganisationData,
-        organisationDo: Organisation<true>,
-    ): void {
-        const canUpdateParentReferences: boolean = organisationDo.typ !== OrganisationsTyp.SCHULE;
-
-        if (canUpdateParentReferences) {
-            organisation.administriertVon = updateData.administriertVon;
-            organisation.zugehoerigZu = updateData.zugehoerigZu;
-        }
-        organisation.name = updateData.name;
-        organisation.namensergaenzung = updateData.namensergaenzung;
-        organisation.kuerzel = updateData.kuerzel;
-        organisation.traegerschaft = updateData.traegerschaft;
-        organisation.emailAdress = updateData.emailAdress;
-        organisation.updatedAt = new Date();
     }
 
     private validateKennungForTyp(

@@ -55,7 +55,6 @@ import { FindOrganisationsbeziehungenQueryParams } from './find-organisationsbez
 import { SearchOrganisationsForRelationshipsQueryParams } from './search-organisations-for-relationships-query.params.js';
 import { OrganisationByIdBodyParams } from './organisation-by-id.body.params.js';
 import { OrganisationByIdParams } from './organisation-by-id.params.js';
-import { OrganisationByNameBodyParams } from './organisation-by-name.body.params.js';
 import { OrganisationByNameQueryParams } from './organisation-by-name.query.js';
 import { OrganisationsByIdsBodyParams } from './organisations-by-ids.body.params.js';
 import { OrganisationExceptionFilter } from './organisation-exception-filter.js';
@@ -127,7 +126,7 @@ export class OrganisationController {
         return new OrganisationResponse(result.value);
     }
 
-    @Put(':organisationId')
+    @Patch(':organisationId')
     @UseGuards(StepUpGuard)
     @ApiOkResponse({
         description: 'The organisation was successfully updated.',
@@ -146,13 +145,9 @@ export class OrganisationController {
         const result: Result<Organisation<true>, DomainError> = await this.organisationService.updateOrganisation(
             {
                 id: params.organisationId,
-                administriertVon: body.administriertVon,
-                zugehoerigZu: body.zugehoerigZu,
                 name: body.name,
-                namensergaenzung: body.namensergaenzung,
-                kuerzel: body.kuerzel,
-                traegerschaft: body.traegerschaft,
                 emailAdress: body.emailAdress,
+                version: body.version,
             },
             permissions,
         );
@@ -480,44 +475,6 @@ export class OrganisationController {
             ...result.value,
             items: result.value.items.map((item: Organisation<true>) => new OrganisationResponse(item)),
         });
-    }
-
-    @Patch(':organisationId/name')
-    @UseGuards(StepUpGuard)
-    @ApiOkResponse({
-        description: 'The organizations were successfully updated.',
-        type: OrganisationResponseLegacy,
-    })
-    @ApiBadRequestResponse({ description: 'The organisation could not be modified.', type: DbiamOrganisationError })
-    @ApiUnauthorizedResponse({ description: 'Not authorized to modify the organisation.' })
-    @ApiForbiddenResponse({ description: 'Not permitted to modify the organisation.' })
-    @ApiInternalServerErrorResponse({ description: 'Internal server error while modifying the organisation.' })
-    public async updateOrganisationName(
-        @Param() params: OrganisationByIdParams,
-        @Body() body: OrganisationByNameBodyParams,
-        @Permissions() permissions: IPersonPermissions,
-    ): Promise<OrganisationResponse | DomainError> {
-        if (
-            !(await permissions.hasSystemrechtAtOrganisation(
-                params.organisationId,
-                RollenSystemRecht.KLASSEN_VERWALTEN,
-            ))
-        ) {
-            throw new MissingPermissionsError('Not authorized to manage this organisation');
-        }
-
-        const result: DomainError | Organisation<true> = await this.organisationRepository.updateOrganisationName(
-            params.organisationId,
-            body.name,
-            body.version,
-            permissions,
-        );
-
-        if (result instanceof DomainError) {
-            throw result;
-        }
-
-        return new OrganisationResponse(result);
     }
 
     @Put(':organisationId/enable-for-its-learning')
