@@ -731,4 +731,26 @@ export class DBiamPersonenkontextRepo {
             (kontext: KontextWithOrgaAndRolle) => kontext.organisation.typ !== OrganisationsTyp.KLASSE,
         );
     }
+
+    public async findKontextIdsByPersonAndServiceProviderErweiterung(
+        personId: PersonID,
+        serviceProviderId: ServiceProviderID,
+    ): Promise<Set<PersonenkontextID>> {
+        const erweiterungen: PersonenkontextErweitertVirtualEntity[] = await this.em.find(
+            PersonenkontextErweitertVirtualEntity,
+            {
+                personenkontext: {
+                    personId,
+                    organisationId: {
+                        typ: { $ne: OrganisationsTyp.KLASSE },
+                    },
+                },
+                serviceProvider: serviceProviderId,
+            },
+        );
+
+        return new Set(
+            erweiterungen.map((erweiterung: PersonenkontextErweitertVirtualEntity) => erweiterung.personenkontext.id),
+        );
+    }
 }

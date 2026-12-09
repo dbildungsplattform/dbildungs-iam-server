@@ -39,6 +39,8 @@ import { SchulconnexPushRegistry } from './schulconnex-push-registry.js';
 import { OrganisationRepository } from '../../../organisation/persistence/organisation.repository.js';
 import { SchulconnexPushPersonenkontextDto } from '../adapter/domain/schulconnex-push.dto.js';
 import { Organisation } from '../../../organisation/domain/organisation.js';
+import { RolleUpdatedEvent } from '../../../../shared/events/rolle-updated.event.js';
+import { Personenkontext } from '../../../personenkontext/domain/personenkontext.js';
 
 type EmailSource =
     | {
@@ -73,6 +75,68 @@ export class SchulconnexPushHandler {
         private readonly adapter: SchulconnexPushAdapter,
         private readonly em: EntityManager,
     ) {}
+
+    @EventHandler(RolleUpdatedEvent)
+    @KafkaEventHandler(RolleUpdatedEvent)
+    @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
+    public async handleRolleUpdatedEvent(
+        event: RolleUpdatedEvent,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const logPrefix: string = `[EventID: ${event.eventID}] ` + `Schulconnex push for rolle ${event.id}`;
+
+        this.logger.info(`${logPrefix}: Received RolleUpdatedEvent`);
+
+        const addedServiceProviderIds: string[] = event.serviceProviderIds.filter(
+            (serviceProviderId: string) => !event.oldServiceProviderIds.includes(serviceProviderId),
+        );
+        if (addedServiceProviderIds.length === 0) {
+            return Ok();
+        }
+
+        const registries: SchulconnexPushRegistry<true>[] = await this.registryRepo.findAll();
+        const relevantRegistries: SchulconnexPushRegistry<true>[] = registries.filter(
+            (registry: SchulconnexPushRegistry<true>) => addedServiceProviderIds.includes(registry.serviceProviderId),
+        );
+        if (relevantRegistries.length === 0) {
+            return Ok();
+        }
+
+        const affectedKontexte: Personenkontext<true>[] = await this.personenkontextRepo.findByRolle(event.id);
+        const affectedPersonIds: PersonID[] = [
+            ...new Set(affectedKontexte.map((kontext: Personenkontext<true>) => kontext.personId)),
+        ];
+
+        for (const personId of affectedPersonIds) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.runExclusiveForPerson(
+                personId,
+                async (): Promise<Result<void, DomainError>> => {
+                    for (const registry of relevantRegistries) {
+                        // eslint-disable-next-line no-await-in-loop
+                        const registryResult: Result<void, DomainError> = await this.handleRolleAddedToRegistry(
+                            event,
+                            personId,
+                            registry,
+                            keepAlive,
+                        );
+
+                        if (!registryResult.ok) {
+                            return registryResult;
+                        }
+                    }
+
+                    return Ok();
+                },
+            );
+
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        return Ok();
+    }
 
     @EventHandler(PersonRenamedEvent)
     @KafkaEventHandler(KafkaPersonRenamedEvent)
@@ -586,5 +650,116 @@ export class SchulconnexPushHandler {
                 this.personUpdateMutexes.delete(personId);
             }
         }
+    }
+
+    private async handleRolleAddedToRegistry(
+        event: RolleUpdatedEvent,
+        personId: PersonID,
+        registry: SchulconnexPushRegistry<true>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const [person, currentKontexte, erweiterteKontextIds]: [
+            Option<Person<true>>,
+            KontextWithOrgaAndRolle[],
+            Set<PersonenkontextID>,
+        ] = await Promise.all([
+            this.personRepo.findById(personId),
+            this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                personId,
+                registry.serviceProviderId,
+            ),
+            this.personenkontextRepo.findKontextIdsByPersonAndServiceProviderErweiterung(
+                personId,
+                registry.serviceProviderId,
+            ),
+        ]);
+        if (!person) {
+            return Err(new SchulconnexPushError(`Person ${personId} not found`));
+        }
+
+        const previouslyRelevantKontexte: KontextWithOrgaAndRolle[] = this.getPreviouslyRelevantKontexte(
+            event,
+            registry,
+            currentKontexte,
+            erweiterteKontextIds,
+        );
+
+        const previousIds: Set<PersonenkontextID> = new Set(
+            previouslyRelevantKontexte.map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
+        );
+
+        const newKontexte: KontextWithOrgaAndRolle[] = currentKontexte.filter(
+            (kontext: KontextWithOrgaAndRolle) => !previousIds.has(kontext.personenkontext.id),
+        );
+        if (newKontexte.length === 0) {
+            return Ok();
+        }
+
+        const [userLocks, emails]: [UserLock[], Result<Map<PersonID, PersonEmailResponse | undefined>, DomainError>] =
+            await Promise.all([
+                this.userLockRepo.findByPersonId(personId),
+                this.emailResolverService.findEmailsBySpshPersons([personId]),
+            ]);
+        if (!emails.ok) {
+            return emails;
+        }
+
+        // Fall 1.1: Person hatte bisher keinen relevanten Kontext
+        if (previouslyRelevantKontexte.length === 0) {
+            const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
+                id: person.id,
+                vorname: person.vorname,
+                familienname: person.familienname,
+            });
+
+            keepAlive?.();
+
+            if (!personResult.ok) {
+                return personResult;
+            }
+        }
+
+        // Fall 1.1 und 1.3: Neue Kontexte erstellen
+        for (const kontext of newKontexte) {
+            const pushKontext: SchulconnexPushPersonenkontextDto = {
+                id: kontext.personenkontext.id,
+                personId,
+                rolleId: kontext.rolle.id,
+                rolle: kontext.rolle.rollenart,
+                organisation: {
+                    id: kontext.organisation.id,
+                    kennung: kontext.organisation.kennung,
+                    typ: kontext.organisation.typ,
+                    name: kontext.organisation.name,
+                },
+                userLocks,
+                email: emails.value.get(personId),
+            };
+
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(registry, pushKontext);
+
+            keepAlive?.();
+
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        return Ok();
+    }
+
+    private getPreviouslyRelevantKontexte(
+        event: RolleUpdatedEvent,
+        registry: SchulconnexPushRegistry<true>,
+        currentKontexte: KontextWithOrgaAndRolle[],
+        erweiterteKontextIds: Set<PersonenkontextID>,
+    ): KontextWithOrgaAndRolle[] {
+        return currentKontexte.filter(
+            (kontext: KontextWithOrgaAndRolle) =>
+                kontext.rolle.id !== event.id ||
+                event.oldServiceProviderIds.includes(registry.serviceProviderId) ||
+                erweiterteKontextIds.has(kontext.personenkontext.id),
+        );
     }
 }
