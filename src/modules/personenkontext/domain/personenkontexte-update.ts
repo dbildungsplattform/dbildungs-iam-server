@@ -6,7 +6,7 @@ import { KafkaPersonenkontextUpdatedEvent } from '../../../shared/events/kafka-p
 import { PersonenkontextUpdatedEvent } from '../../../shared/events/personenkontext-updated.event.js';
 import type { IPersonPermissions } from '../../../shared/permissions/person-permissions.interface.js';
 import { type OrganisationID, type PersonID, type RolleID } from '../../../shared/types/index.js';
-import { type EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
+import { type EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { type Organisation } from '../../organisation/domain/organisation.js';
 import { type OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 import { type Person } from '../../person/domain/person.js';
