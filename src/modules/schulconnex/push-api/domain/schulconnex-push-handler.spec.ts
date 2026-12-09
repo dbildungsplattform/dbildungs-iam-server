@@ -14,14 +14,15 @@ import { type DomainError, SchulconnexPushError } from '../../../../shared/error
 import { EmailMicroserviceAddressChangedEvent } from '../../../../shared/events/email-microservice/email-microservice-address-changed.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
+import { PersonRenamedEvent } from '../../../../shared/events/person-renamed-event.js';
 import { type PersonenkontextEventKontextData } from '../../../../shared/events/personenkontext-event.types.js';
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../../shared/events/rollenerweiterung-created.event.js';
 import { RollenerweiterungDeletedEvent } from '../../../../shared/events/rollenerweiterung-deleted.event.js';
 import { type PersonenkontextID, type PersonID } from '../../../../shared/types/index.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
-import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
+import { EmailResolverService } from '../../../email-resolver/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
 import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
@@ -100,6 +101,10 @@ function createUpdatedEvent(
         removedKontexte,
         newKontexte,
     );
+}
+
+function createPersonRenamedEvent(): PersonRenamedEvent {
+    return new PersonRenamedEvent(personId, 'Anna', 'Test', 'anna.test', 'Anna', 'Neu', 'anna.neu');
 }
 
 describe('SchulconnexPushHandler', () => {
@@ -189,6 +194,73 @@ describe('SchulconnexPushHandler', () => {
         expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
         expect(adapterMock.deletePerson).not.toHaveBeenCalled();
     }
+
+    describe('handlePersonRenamedEvent', () => {
+        it('should log receipt and not push when no registries exist', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent();
+            const infoSpy: MockInstance = vi.spyOn(module.get(ClassLogger), 'info');
+            registryRepoMock.findAll.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expect(result).toEqual(Ok());
+            expect(infoSpy).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${personId}: Received PersonRenamedEvent`,
+            );
+            expectNoPush();
+        });
+
+        it('should return an error when the person is not found', async () => {
+            personRepoMock.findById.mockResolvedValueOnce(undefined);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(createPersonRenamedEvent());
+
+            expect(result).toEqual(Err(new SchulconnexPushError(`Person ${personId} not found`)));
+            expectNoPush();
+        });
+
+        it('should push only the person to registries where it has contexts', async () => {
+            mockCurrent(kontext);
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(
+                createPersonRenamedEvent(),
+                keepAlive,
+            );
+
+            expect(result).toEqual(Ok());
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, person);
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+            expect(keepAlive).toHaveBeenCalled();
+        });
+
+        it('should not push the person to registries where it has no contexts', async () => {
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(createPersonRenamedEvent());
+
+            expect(result).toEqual(Ok());
+            expect(personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle).toHaveBeenCalledWith(
+                personId,
+                serviceProviderId,
+            );
+            expectNoPush();
+        });
+
+        it('should log and return the errors when the upsert fails', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent();
+            const error: DomainError = new DomainErrorMock('person failed');
+            const errorSpy: MockInstance = vi.spyOn(module.get(ClassLogger), 'logUnknownAsError');
+            mockCurrent(kontext);
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expect(result).toEqual(Err(new SchulconnexPushError(`Could not update Person ${personId}`, [error])));
+            expect(errorSpy).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Could not update Person ${personId}`,
+                error,
+            );
+        });
+    });
 
     describe('handlePersonenkontextUpdatedEvent', () => {
         it('should push the person and then the new context when it grants access', async () => {
