@@ -10,6 +10,7 @@ import { JsonConfig, loadConfigFiles, loadEmailAppConfigFiles } from './index.js
 describe('configloader', () => {
     describe('loadConfigFiles', () => {
         beforeEach(() => {
+            vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', undefined);
             for (const key of Object.keys(process.env)) {
                 if (key.startsWith('SCHULCONNEX_PUSH_OIDC_SECRET_')) {
                     vi.stubEnv(key, undefined);
@@ -221,6 +222,35 @@ describe('configloader', () => {
                     EXAMPLE_PROVIDER: 'env-override',
                     LOCAL_PROVIDER: 'local-only',
                     ENV_PROVIDER: 'env-only',
+                });
+            });
+
+            it('should load only push OIDC keys from the shared secret using the full suffix as the reference', () => {
+                const secretsDir: string = '/run/secrets/dbildungs-iam-server';
+                vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', secretsDir);
+                const readdirSyncSpy: Mock = vi.spyOn(fs, 'readdirSync');
+                readdirSyncSpy.mockReturnValue([
+                    'db-password',
+                    'push_oidc_client_secrets_EXAMPLE_PROVIDER',
+                    'push_oidc_client_secrets_OTHER',
+                ]);
+                readFileSyncSpy
+                    .mockReturnValueOnce(JSON.stringify(secrets))
+                    .mockReturnValueOnce('shared-example')
+                    .mockReturnValueOnce('shared-other');
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(readFileSyncSpy).toHaveBeenCalledTimes(4);
+                expect(readFileSyncSpy).toHaveBeenCalledWith(
+                    `${secretsDir}/push_oidc_client_secrets_EXAMPLE_PROVIDER`,
+                    'utf8',
+                );
+                expect(readFileSyncSpy).toHaveBeenCalledWith(`${secretsDir}/push_oidc_client_secrets_OTHER`, 'utf8');
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toEqual({
+                    EXAMPLE_PROVIDER: 'shared-example',
+                    LOCAL_PROVIDER: 'local-only',
+                    OTHER: 'shared-other',
                 });
             });
 

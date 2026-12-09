@@ -94,15 +94,21 @@ spec:
               protocol: TCP
           env:
             {{- include "dbildungs-iam-server-backend-envs" . | nindent 12 }}
+            - name: SCHULCONNEX_PUSH_OIDC_SECRETS_DIR
+              value: /run/secrets/dbildungs-iam-server
             {{- if .Values.backend.extraEnvVars }}
             {{ toYaml .Values.backend.extraEnvVars | nindent 12 }}
             {{- end }}
           envFrom:
             - configMapRef:
                 name: {{ template "common.names.name" . }}
-            {{- include "dbildungs-iam-server-backend-env-from" . | nindent 12 }}
           volumeMounts:
-            {{- toYaml .Values.backend.volumeMounts | nindent 12 }}
+            - name: secret-volume
+              mountPath: /run/secrets/dbildungs-iam-server
+              readOnly: true
+            {{- with .Values.backend.volumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
             {{- with .Values.backend.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

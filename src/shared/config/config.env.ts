@@ -1,3 +1,5 @@
+import fs from 'fs';
+import { join } from 'node:path';
 import { RollenArt } from '../../modules/rolle/domain/rolle.enums.js';
 import { type CronConfig } from './cron.config.js';
 import { type DbConfig } from './db.config.js';
@@ -43,9 +45,22 @@ export type Config = {
 };
 
 const PUSH_OIDC_SECRET_PREFIX: string = 'SCHULCONNEX_PUSH_OIDC_SECRET_';
+const PUSH_OIDC_SECRET_KEY_PREFIX: string = 'push_oidc_client_secrets_';
 
 function readPushOidcClientSecrets(): Record<string, string> | undefined {
     const secrets: [string, string][] = [];
+    const secretsDir: string | undefined = process.env['SCHULCONNEX_PUSH_OIDC_SECRETS_DIR'];
+    if (secretsDir !== undefined) {
+        for (const key of fs.readdirSync(secretsDir)) {
+            if (key.startsWith(PUSH_OIDC_SECRET_KEY_PREFIX)) {
+                secrets.push([
+                    key.slice(PUSH_OIDC_SECRET_KEY_PREFIX.length),
+                    fs.readFileSync(join(secretsDir, key), 'utf8'),
+                ]);
+            }
+        }
+    }
+
     for (const [key, value] of Object.entries(process.env)) {
         if (key.startsWith(PUSH_OIDC_SECRET_PREFIX) && value !== undefined) {
             secrets.push([key.slice(PUSH_OIDC_SECRET_PREFIX.length), value]);
