@@ -86,24 +86,6 @@ describe('SchulconnexPushRegistryRepo', () => {
             em.clear();
         });
 
-        it('should advance updatedAt when the limit is changed by plain SQL', async () => {
-            const entity: SchulconnexPushRegistryEntity = await createAndPersistPushRegistry();
-
-            const rows: unknown = await em
-                .getConnection()
-                .execute(
-                    `UPDATE schulconnex_push_registry SET max_concurrent_requests = 3 WHERE id = ? RETURNING updated_at = now() AS touched`,
-                    [entity.id],
-                );
-            const [row]: { touched: boolean }[] = rows as { touched: boolean }[];
-            em.clear();
-            const result: Option<SchulconnexPushRegistry<true>> = await sut.findById(entity.id);
-
-            expect(row?.touched).toBe(true);
-            expect(result?.maxConcurrentRequests).toBe(3);
-            expect(result!.updatedAt.getTime()).toBeGreaterThan(entity.updatedAt.getTime());
-        });
-
         it('should return null if the registry does not exist', async () => {
             const result: Option<SchulconnexPushRegistry<true>> = await sut.findById(faker.string.uuid());
 

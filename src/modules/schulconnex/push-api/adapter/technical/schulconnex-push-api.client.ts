@@ -162,7 +162,8 @@ export class SchulconnexPushApiClient {
     /**
      * All requests to a registry share one limiter, so running and waiting requests stay counted when the limit
      * changes. Registries are snapshots (e.g. a long-running fan-out keeps the one it loaded), so a limit is only
-     * applied from a snapshot that is at least as recent as the one the current limit came from.
+     * applied from a newer snapshot than the one the current limit came from. Changing the limit therefore requires
+     * advancing updated_at, which manual SQL updates have to set explicitly.
      */
     private getLimiter(registry: SchulconnexPushRegistry<true>): ConcurrencyLimiter {
         const existing: { appliedFrom: Date; limiter: ConcurrencyLimiter } | undefined = this.limiters.get(registry.id);

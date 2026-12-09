@@ -3632,17 +3632,7 @@
           "columnName": "max_concurrent_requests"
         }
       ],
-      "triggers": [
-        {
-          "name": "schulconnex_push_registry_set_updated_at",
-          "timing": "before",
-          "events": [
-            "update"
-          ],
-          "forEach": "row",
-          "body": ""
-        }
-      ],
+      "triggers": [],
       "foreignKeys": {
         "schulconnex_push_registry_service_provider_id_foreign": {
           "columnNames": [
