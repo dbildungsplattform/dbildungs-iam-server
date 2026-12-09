@@ -9,7 +9,7 @@ import {
     ApiTags,
     ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
-import { createHash } from 'crypto';
+import { createHash } from 'node:crypto';
 import { Request } from 'express';
 import { DomainError } from '../../../shared/error/index.js';
 import { AuthenticatedUser } from '../passport/jwt.strategy.js';
