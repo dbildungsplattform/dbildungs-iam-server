@@ -4,10 +4,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { EventRoutingLegacyKafkaService } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
-import {
-    ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS,
-    type RollenerweiterungDeletedEvent,
-} from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { createPersonPermissionsMock } from '../../../../test/utils/auth.mock.js';
 import { createMock, type DeepMocked } from '../../../../test/utils/createMock.js';
@@ -237,36 +234,30 @@ describe('ApplyRollenerweiterungChangesService', () => {
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
             );
-            expect(eventServiceMock.publishMultiple).toHaveBeenCalledWith([
-                {
-                    legacyEvent: expect.objectContaining({
-                        organisationId,
-                        rolleId,
-                        serviceProviderId: serviceProviderIdToRemove,
-                        affected: [],
-                        part: 1,
-                        parts: 1,
-                    }) as unknown,
-                    kafkaEvent: expect.objectContaining({
-                        organisationId,
-                        rolleId,
-                        serviceProviderId: serviceProviderIdToRemove,
-                        affected: [],
-                        part: 1,
-                        parts: 1,
-                    }) as unknown,
-                },
-            ]);
+            expect(eventServiceMock.publish).toHaveBeenCalledWith(
+                expect.objectContaining({
+                    organisationId,
+                    rolleId,
+                    serviceProviderId: serviceProviderIdToRemove,
+                    affected: [],
+                }),
+                expect.objectContaining({
+                    organisationId,
+                    rolleId,
+                    serviceProviderId: serviceProviderIdToRemove,
+                    affected: [],
+                }),
+            );
         });
 
-        it('should capture the affected persons before deleting and split them into event parts', async () => {
+        it('should capture the affected persons before deleting and publish them in the event', async () => {
             const organisationId: string = faker.string.uuid();
             const rolleId: string = faker.string.uuid();
             const serviceProviderId: string = faker.string.uuid();
-            const affected: { personId: string; personenkontextIds: string[] }[] = Array.from(
-                { length: ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS + 1 },
-                (_: unknown, i: number) => ({ personId: `person-${i}`, personenkontextIds: [`kontext-${i}`] }),
-            );
+            const affected: RollenerweiterungAffectedPerson[] = Array.from({ length: 3 }, (_: unknown, i: number) => ({
+                personId: `person-${i}`,
+                personenkontextIds: [`kontext-${i}`],
+            }));
             organisationRepoMock.findById.mockResolvedValueOnce(
                 DoFactory.createOrganisation(true, { id: organisationId }),
             );
@@ -303,18 +294,12 @@ describe('ApplyRollenerweiterungChangesService', () => {
             expect(personenkontextRepoMock.findAllNonKlassenKontexteWithRolleInOrganisationTree).toHaveBeenCalledBefore(
                 rollenerweiterungRepoMock.deleteByComposedId,
             );
-            const [pairs]: [
-                { legacyEvent: RollenerweiterungDeletedEvent; kafkaEvent: RollenerweiterungDeletedEvent }[],
-            ] = eventServiceMock.publishMultiple.mock.calls[0] as unknown as [
-                { legacyEvent: RollenerweiterungDeletedEvent; kafkaEvent: RollenerweiterungDeletedEvent }[],
-            ];
-            expect(pairs).toHaveLength(2);
-            expect(pairs[0]!.legacyEvent.affected).toEqual(
-                affected.slice(0, ROLLENERWEITERUNG_DELETED_EVENT_MAX_AFFECTED_PERSONS),
+            expect(eventServiceMock.publish).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ organisationId, rolleId, serviceProviderId, affected }),
+                expect.any(KafkaRollenerweiterungDeletedEvent),
             );
-            expect(pairs[1]!.kafkaEvent).toBeInstanceOf(KafkaRollenerweiterungDeletedEvent);
-            expect(pairs[1]!.kafkaEvent).toEqual(
-                expect.objectContaining({ affected: affected.slice(-1), part: 2, parts: 2 }),
+            expect(eventServiceMock.publish.mock.calls[0]![1]).toEqual(
+                expect.objectContaining({ organisationId, rolleId, serviceProviderId, affected }),
             );
         });
 

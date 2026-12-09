@@ -70,13 +70,6 @@ export class ItsLearningRollenerweiterungEventHandler {
         event: RollenerweiterungDeletedEvent,
         keepAlive: () => void,
     ): Promise<void> {
-        // A deletion with many affected persons is split into several events; the sync covers all of them at once
-        if ((event.part ?? 1) > 1) {
-            return this.logger.info(
-                `[EventID: ${event.eventID}] Part ${event.part}/${event.parts} of RollenerweiterungDeletedEvent, already synced with part 1.`,
-            );
-        }
-
         await this.syncAffectedPersons(event, keepAlive);
     }
 

@@ -4,7 +4,6 @@ import { difference, isEqual } from 'lodash-es';
 import { EventRoutingLegacyKafkaService } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
 import {
-    createRollenerweiterungDeletedEventParts,
     RollenerweiterungAffectedPerson,
     RollenerweiterungDeletedEvent,
 } from '../../../shared/events/rollenerweiterung-deleted.event.js';
@@ -203,30 +202,20 @@ export class ServiceProviderModificationService {
 
         if (deleteResult.ok) {
             this.eventRouting.publishMultiple(
-                affected.flatMap((rollenerweiterung: Rollenerweiterung<true>, index: number) =>
-                    createRollenerweiterungDeletedEventParts(
-                        affectedPersons[index]!,
-                        (chunk: RollenerweiterungAffectedPerson[], part: number, parts: number) =>
-                            new RollenerweiterungDeletedEvent(
-                                rollenerweiterung.organisationId,
-                                rollenerweiterung.rolleId,
-                                rollenerweiterung.serviceProviderId,
-                                chunk,
-                                part,
-                                parts,
-                            ),
-                    ).map((legacyEvent: RollenerweiterungDeletedEvent) => ({
-                        legacyEvent,
-                        kafkaEvent: new KafkaRollenerweiterungDeletedEvent(
-                            legacyEvent.organisationId,
-                            legacyEvent.rolleId,
-                            legacyEvent.serviceProviderId,
-                            legacyEvent.affected,
-                            legacyEvent.part,
-                            legacyEvent.parts,
-                        ),
-                    })),
-                ),
+                affected.map((rollenerweiterung: Rollenerweiterung<true>, index: number) => ({
+                    legacyEvent: new RollenerweiterungDeletedEvent(
+                        rollenerweiterung.organisationId,
+                        rollenerweiterung.rolleId,
+                        rollenerweiterung.serviceProviderId,
+                        affectedPersons[index],
+                    ),
+                    kafkaEvent: new KafkaRollenerweiterungDeletedEvent(
+                        rollenerweiterung.organisationId,
+                        rollenerweiterung.rolleId,
+                        rollenerweiterung.serviceProviderId,
+                        affectedPersons[index],
+                    ),
+                })),
             );
         }
 

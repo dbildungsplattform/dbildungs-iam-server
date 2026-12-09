@@ -6,7 +6,6 @@ import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../shared/events/rollenerweiterung-created.event.js';
 import {
-    createRollenerweiterungDeletedEventParts,
     RollenerweiterungAffectedPerson,
     RollenerweiterungDeletedEvent,
 } from '../../../shared/events/rollenerweiterung-deleted.event.js';
@@ -602,29 +601,9 @@ export class ApplyRollenerweiterungService {
         });
 
         if (result.ok) {
-            this.eventService.publishMultiple(
-                createRollenerweiterungDeletedEventParts(
-                    affected,
-                    (chunk: RollenerweiterungAffectedPerson[], part: number, parts: number) =>
-                        new RollenerweiterungDeletedEvent(
-                            organisationId,
-                            rolleId,
-                            serviceProviderId,
-                            chunk,
-                            part,
-                            parts,
-                        ),
-                ).map((legacyEvent: RollenerweiterungDeletedEvent) => ({
-                    legacyEvent,
-                    kafkaEvent: new KafkaRollenerweiterungDeletedEvent(
-                        organisationId,
-                        rolleId,
-                        serviceProviderId,
-                        legacyEvent.affected,
-                        legacyEvent.part,
-                        legacyEvent.parts,
-                    ),
-                })),
+            this.eventService.publish(
+                new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, affected),
+                new KafkaRollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, affected),
             );
         }
 

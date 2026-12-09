@@ -237,8 +237,6 @@ describe('ServiceProviderModificationService', () => {
                     rolleId: rollenerweiterung.rolleId,
                     serviceProviderId: rollenerweiterung.serviceProviderId,
                     affected: index === 0 ? affectedPersons : [],
-                    part: 1,
-                    parts: 1,
                 };
                 expect(pairs[index]?.legacyEvent).toEqual(expect.objectContaining(expected));
                 expect(pairs[index]?.kafkaEvent).toEqual(expect.objectContaining(expected));

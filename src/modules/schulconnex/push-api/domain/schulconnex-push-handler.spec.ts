@@ -937,8 +937,6 @@ describe('SchulconnexPushHandler', () => {
                     rolleId,
                     serviceProviderId,
                     [affected(personId, kontext.personenkontext.id)],
-                    1,
-                    1,
                 );
 
                 const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(event);
@@ -961,8 +959,6 @@ describe('SchulconnexPushHandler', () => {
                     rolleId,
                     serviceProviderId,
                     [affected(personId, kontext.personenkontext.id, otherKontext.personenkontext.id)],
-                    1,
-                    1,
                 );
                 // otherKontext still grants access, e.g. directly or through another Rollenerweiterung
                 mockCurrent(otherKontext);
