@@ -17,7 +17,7 @@ import {
     type ExternalPkData,
 } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
-import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
+import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { UserExternaldataService } from '../domain/user-externaldata.service.js';
 import { UserExternalDataUserinfoResponse } from './externaldata/user-externaldata-userinfo.response.js';
 import { UserinfoController } from './userinfo.controller.js';

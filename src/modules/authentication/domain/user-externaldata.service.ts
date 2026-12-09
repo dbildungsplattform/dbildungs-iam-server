@@ -8,7 +8,7 @@ import { MissingPermissionsError } from '../../../shared/error/missing-permissio
 import { MultipleRollenartenError } from '../../../shared/error/multiple-rollenarten.error.js';
 import { OrganisationID, PersonID, RolleID } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
-import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
+import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
