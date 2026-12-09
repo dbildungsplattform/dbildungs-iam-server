@@ -94,8 +94,6 @@ describe('ServiceProviderRepo', () => {
     describe('createUnsafe', () => {
         it('should save new service-provider', async () => {
             const serviceProvider: ServiceProvider<false> = DoFactory.createServiceProvider(false, {
-                keycloakGroup: faker.string.alphanumeric(),
-                keycloakRole: faker.string.alphanumeric(),
                 merkmale: [ServiceProviderMerkmal.NACHTRAEGLICH_ZUWEISBAR],
                 rollenartenWhitelist: [RollenArt.LEHR],
             });
@@ -226,6 +224,29 @@ describe('ServiceProviderRepo', () => {
             expect(unterrichtResult).toHaveLength(1);
             expect(unterrichtResult[0]!.id).toEqual(unterrichtServiceProvider.id);
             expect(unterrichtCount).toEqual(1);
+        });
+
+        it.each([
+            ServiceProviderKategorie.KOMMUNIKATION_UND_ZUSAMMENARBEIT,
+            ServiceProviderKategorie.UNTERRICHT_UND_LERNEN,
+            ServiceProviderKategorie.SCHULORGANISATION_UND_VERWALTUNG,
+            ServiceProviderKategorie.FORTBILDUNG_UND_QUALIFIZIERUNG,
+            ServiceProviderKategorie.INFORMATIONEN_UND_PORTALE,
+            ServiceProviderKategorie.HILFE_UND_UNTERSTUETZUNG,
+        ])('should persist and filter by new kategorie %s', async (kategorie: ServiceProviderKategorie) => {
+            const [serviceProvider]: [ServiceProvider<true>, ServiceProvider<true>] = await Promise.all([
+                createAndPersistServiceProvider(em, { kategorie }),
+                createAndPersistServiceProvider(em, { kategorie: ServiceProviderKategorie.EMAIL }),
+            ]);
+
+            const [result, count]: Counted<ServiceProvider<true>> = await sut.findByOrganisationsWithMerkmale('all', {
+                kategorien: [kategorie],
+            });
+
+            expect(result).toHaveLength(1);
+            expect(result[0]!.id).toEqual(serviceProvider.id);
+            expect(result[0]!.kategorie).toBe(kategorie);
+            expect(count).toEqual(1);
         });
 
         describe('when searchFilter is provided', () => {
@@ -861,22 +882,6 @@ describe('ServiceProviderRepo', () => {
             const result: ServiceProvider<true>[] = await sut.findNonSchoolProvidedVidisAngebote();
 
             expect(result).toEqual([expectedServiceProvider]);
-        });
-    });
-
-    describe('findByKeycloakGroup', () => {
-        it('should find a ServiceProvider by its Keycloak groupname', async () => {
-            const expectedPersistedServiceProvider: ServiceProvider<true> = await createAndPersistServiceProvider(em, {
-                keycloakGroup: 'keycloak-group-1',
-            });
-            await createAndPersistServiceProvider(em, { keycloakGroup: 'keycloak-group-2' });
-
-            let result: ServiceProvider<true>[] = [];
-            if (expectedPersistedServiceProvider.keycloakGroup) {
-                result = await sut.findByKeycloakGroup(expectedPersistedServiceProvider.keycloakGroup);
-            }
-
-            expect(result).toEqual([expectedPersistedServiceProvider]);
         });
     });
 
