@@ -165,10 +165,10 @@ export function configureSessionTestApp(
             saveUninitialized: false,
             store: sessionStore,
             cookie: {
-                 secure: 'auto',
-                 httpOnly: true,
-                 sameSite: 'lax',
-             },
+                secure: 'auto',
+                httpOnly: true,
+                sameSite: 'lax',
+            },
         }),
     );
     app.use(testPassport.initialize({ userProperty: 'passportUser' }));
