@@ -1,4 +1,4 @@
-import KeyvRedis, { RedisClientOptions, RedisClusterOptions } from '@keyv/redis';
+import KeyvRedis, { createSentinel, RedisClientOptions, RedisClusterOptions, type RedisSentinelType } from '@keyv/redis';
 import { ReflectMetadataProvider } from '@mikro-orm/decorators/legacy';
 import { MikroOrmModule } from '@mikro-orm/nestjs';
 import { defineConfig, PostgreSqlDriver } from '@mikro-orm/postgresql';
