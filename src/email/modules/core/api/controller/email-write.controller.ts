@@ -3,7 +3,6 @@ import { AuthGuard } from '@nestjs/passport';
 import { ApiInternalServerErrorResponse, ApiOkResponse, ApiOperation, ApiTags } from '@nestjs/swagger';
 
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
-import { Public } from '../../decorator/public.decorator.js';
 import { DeleteEmailsAddressesForSpshPersonService } from '../../domain/delete-email-adresses-for-spsh-person.service.js';
 import { ModifyOrganisationInLdapService } from '../../domain/modify-organisation-in-ldap.service.js';
 import { SetEmailAddressForSpshPersonService } from '../../domain/set-email-address-for-spsh-person.service.js';
@@ -31,7 +30,6 @@ export class EmailWriteController {
     ) {}
 
     @Post(':spshPersonId/set-email')
-    @Public()
     @ApiOperation({ description: 'Set email-address for a person.' })
     @ApiOkResponse({
         description: 'The email-address for the corresponding person was successfully set.',
@@ -58,7 +56,6 @@ export class EmailWriteController {
     }
 
     @Delete(':spshPersonId/delete-emails')
-    @Public()
     @ApiOperation({ description: 'Delete email-addresses for a person.' })
     @ApiOkResponse({
         description: 'All email-addresses for the corresponding person were successfully deleted.',
@@ -74,7 +71,6 @@ export class EmailWriteController {
     }
 
     @Delete('organisation/:organisationId')
-    @Public()
     @ApiOperation({ description: 'Delete an organisation from LDAP.' })
     @ApiOkResponse({
         description: 'The organisation was successfully deleted from LDAP.',
@@ -87,7 +83,6 @@ export class EmailWriteController {
     }
 
     @Patch('organisation/:organisationId')
-    @Public()
     @ApiOperation({ description: 'Update an organisation in LDAP.' })
     @ApiOkResponse({
         description: 'The organisation was successfully updated in LDAP.',
@@ -110,7 +105,6 @@ export class EmailWriteController {
     }
 
     @Post(':spshPersonId/set-suspended')
-    @Public()
     @ApiOperation({ description: 'Set email-address for a person to suspended.' })
     @ApiOkResponse({
         description: 'The email-address for the corresponding person was successfully set to suspended.',
