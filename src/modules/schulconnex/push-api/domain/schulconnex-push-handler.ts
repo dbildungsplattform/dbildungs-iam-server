@@ -88,23 +88,32 @@ export class SchulconnexPushHandler {
         this.logger.info(`${logPrefix}: Received RolleUpdatedEvent`);
 
         const addedServiceProviderIds: string[] = event.serviceProviderIds.filter(
-            (serviceProviderId: string) => !event.oldServiceProviderIds.includes(serviceProviderId),
+            (serviceProviderId: string): boolean => !event.oldServiceProviderIds.includes(serviceProviderId),
         );
-        if (addedServiceProviderIds.length === 0) {
+
+        const removedServiceProviderIds: string[] = event.oldServiceProviderIds.filter(
+            (serviceProviderId: string): boolean => !event.serviceProviderIds.includes(serviceProviderId),
+        );
+        if (addedServiceProviderIds.length === 0 && removedServiceProviderIds.length === 0) {
             return Ok();
         }
 
         const registries: SchulconnexPushRegistry<true>[] = await this.registryRepo.findAll();
         const relevantRegistries: SchulconnexPushRegistry<true>[] = registries.filter(
-            (registry: SchulconnexPushRegistry<true>) => addedServiceProviderIds.includes(registry.serviceProviderId),
+            (registry: SchulconnexPushRegistry<true>): boolean =>
+                addedServiceProviderIds.includes(registry.serviceProviderId) ||
+                removedServiceProviderIds.includes(registry.serviceProviderId),
         );
         if (relevantRegistries.length === 0) {
             return Ok();
         }
 
-        const affectedKontexte: Personenkontext<true>[] = await this.personenkontextRepo.findByRolle(event.id);
+        const affectedKontexte: Personenkontext<true>[] = await this.personenkontextRepo.findByRolleWithoutKlasse(
+            event.id,
+        );
+
         const affectedPersonIds: PersonID[] = [
-            ...new Set(affectedKontexte.map((kontext: Personenkontext<true>) => kontext.personId)),
+            ...new Set(affectedKontexte.map((kontext: Personenkontext<true>): PersonID => kontext.personId)),
         ];
 
         for (const personId of affectedPersonIds) {
@@ -113,13 +122,25 @@ export class SchulconnexPushHandler {
                 personId,
                 async (): Promise<Result<void, DomainError>> => {
                     for (const registry of relevantRegistries) {
-                        // eslint-disable-next-line no-await-in-loop
-                        const registryResult: Result<void, DomainError> = await this.handleRolleAddedToRegistry(
-                            event,
-                            personId,
-                            registry,
-                            keepAlive,
-                        );
+                        let registryResult: Result<void, DomainError>;
+
+                        if (addedServiceProviderIds.includes(registry.serviceProviderId)) {
+                            // eslint-disable-next-line no-await-in-loop
+                            registryResult = await this.handleRolleAddedToRegistry(
+                                event,
+                                personId,
+                                registry,
+                                keepAlive,
+                            );
+                        } else {
+                            // eslint-disable-next-line no-await-in-loop
+                            registryResult = await this.handleRolleRemovedFromRegistry(
+                                personId,
+                                affectedKontexte,
+                                registry,
+                                keepAlive,
+                            );
+                        }
 
                         if (!registryResult.ok) {
                             return registryResult;
@@ -746,6 +767,59 @@ export class SchulconnexPushHandler {
             }
         }
 
+        return Ok();
+    }
+
+    private async handleRolleRemovedFromRegistry(
+        personId: PersonID,
+        affectedKontexte: Personenkontext<true>[],
+        registry: SchulconnexPushRegistry<true>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const currentKontexte: KontextWithOrgaAndRolle[] =
+            await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                personId,
+                registry.serviceProviderId,
+            );
+
+        const currentKontextIds: Set<PersonenkontextID> = new Set(
+            currentKontexte.map((kontext: KontextWithOrgaAndRolle): PersonenkontextID => kontext.personenkontext.id),
+        );
+
+        const removedKontexte: Personenkontext<true>[] = affectedKontexte.filter(
+            (kontext: Personenkontext<true>): boolean =>
+                kontext.personId === personId && !currentKontextIds.has(kontext.id),
+        );
+        if (removedKontexte.length === 0) {
+            return Ok();
+        }
+
+        // Fall 1.2 und 1.4: Kontexte zuerst entfernen
+        for (const kontext of removedKontexte) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
+                registry,
+                personId,
+                kontext.id,
+            );
+
+            keepAlive?.();
+
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        // Fall 1.2: Letzter relevanter Kontext wurde entfernt
+        if (currentKontexte.length === 0) {
+            const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, personId);
+
+            keepAlive?.();
+
+            return result;
+        }
+
+        // Fall 1.4: Weitere relevante Kontexte vorhanden
         return Ok();
     }
 

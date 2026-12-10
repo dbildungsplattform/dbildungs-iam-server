@@ -753,4 +753,17 @@ export class DBiamPersonenkontextRepo {
             erweiterungen.map((erweiterung: PersonenkontextErweitertVirtualEntity) => erweiterung.personenkontext.id),
         );
     }
+
+    public async findByRolleWithoutKlasse(rolleId: RolleID): Promise<Personenkontext<true>[]> {
+        const personenKontexte: PersonenkontextEntity[] = await this.em.find(PersonenkontextEntity, {
+            rolleId,
+            organisationId: {
+                typ: { $ne: OrganisationsTyp.KLASSE },
+            },
+        });
+
+        return personenKontexte.map(
+            (pk: PersonenkontextEntity): Personenkontext<true> => mapEntityToAggregate(pk, this.personenkontextFactory),
+        );
+    }
 }
