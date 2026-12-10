@@ -42,6 +42,6 @@ jobs:
       RC_WEBHOOK: ${{ secrets.RC_WEBHOOK }}
     with:
       frontendHostname: '${{ needs.create_branch_identifier.outputs.namespace_from_branch }}.dev.spsh.dbildungsplattform.de'
-      playwright_branch: ${{ needs.determine_playwright_branch.outputs.playwright_branch }}
-      tag: 'dev'
+      playwright_git_ref: ${{ needs.determine_playwright_branch.outputs.playwright_branch }}
+      test_tag: 'dev'
       browser: 'chromium'
