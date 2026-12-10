@@ -537,6 +537,42 @@ describe('AuthenticationController', () => {
         });
     });
 
+    describe('GET /auth/logout/csrf-token', () => {
+        it('should explicitly allow an unauthenticated session without a token to log out', async () => {
+            const agent: Agent = await createSession(httpServer, sessionStore, false);
+
+            await agent.get('/auth/logout/csrf-token').expect(204).expect('Cache-Control', 'no-store');
+
+            await agent.post('/auth/logout').expect(302).expect('Location', frontendConfig.LOGOUT_REDIRECT);
+            expect(await countSessions(sessionStore)).toBe(0);
+        });
+
+        it('should return the retained token needed to log out after authentication expires', async () => {
+            const csrfToken: string = faker.string.alphanumeric(64);
+            const agent: Agent = await createSession(httpServer, sessionStore, false, csrfToken);
+
+            await agent.get('/auth/csrf-token').expect(401);
+            await agent
+                .get('/auth/logout/csrf-token')
+                .expect(200)
+                .expect('Cache-Control', 'no-store')
+                .expect({ csrfToken });
+
+            await agent.post('/auth/logout').type('form').send({ csrfToken }).expect(302);
+            expect(await countSessions(sessionStore)).toBe(0);
+        });
+
+        it('should issue the token needed by an authenticated session that does not have one yet', async () => {
+            const agent: Agent = await createSession(httpServer, sessionStore, true);
+
+            const response: HttpResponse = await agent.get('/auth/logout/csrf-token').expect(200);
+            const { csrfToken }: CsrfTokenResponse = response.body as CsrfTokenResponse;
+            expect(csrfToken).toMatch(/^[a-f0-9]{64}$/);
+
+            await agent.post('/auth/logout').type('form').send({ csrfToken }).expect(302);
+        });
+    });
+
     describe('GET /auth/csrf-token', () => {
         it.each([undefined, 'existing-token'])(
             'should reject an unauthenticated session with token %s',

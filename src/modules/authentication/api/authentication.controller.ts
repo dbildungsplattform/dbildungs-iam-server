@@ -1,6 +1,8 @@
 import {
     Controller,
     Get,
+    Header,
+    HttpStatus,
     Post,
     Inject,
     Req,
@@ -17,6 +19,7 @@ import {
     ApiBearerAuth,
     ApiBadRequestResponse,
     ApiInternalServerErrorResponse,
+    ApiNoContentResponse,
     ApiOAuth2,
     ApiOkResponse,
     ApiOperation,
@@ -87,6 +90,26 @@ export class AuthenticationController {
         res.redirect(target);
     }
 
+    @Get('logout/csrf-token')
+    @Public()
+    @Header('Cache-Control', 'no-store')
+    @ApiOperation({
+        summary: 'Get the current session CSRF token for logout',
+        description:
+            'Returns the token required by POST /auth/logout, including for unauthenticated sessions that still hold a token.',
+    })
+    @ApiOkResponse({ description: 'The current session requires this token to log out.', type: CsrfTokenResponse })
+    @ApiNoContentResponse({ description: 'The current session may log out without a CSRF token.' })
+    @ApiInternalServerErrorResponse({ description: 'Failed to generate the logout CSRF token.' })
+    public getLogoutCsrfToken(@Req() request: Request, @Res() response: Response): void {
+        if (!this.requiresLogoutCsrfToken(request)) {
+            response.status(HttpStatus.NO_CONTENT).end();
+            return;
+        }
+
+        response.status(HttpStatus.OK).json(this.getOrCreateCsrfToken(request));
+    }
+
     @Post('logout')
     @Public()
     @ApiBearerAuth()
@@ -123,9 +146,13 @@ export class AuthenticationController {
     }
 
     private checkCSRFToken(req: Request): void {
-        if ((req.isAuthenticated() || req.session?.csrfToken) && !this.csrfTokenService.validateToken(req)) {
+        if (this.requiresLogoutCsrfToken(req) && !this.csrfTokenService.validateToken(req)) {
             throw new BadRequestException('Invalid or missing CSRF token');
         }
+    }
+
+    private requiresLogoutCsrfToken(request: Request): boolean {
+        return request.isAuthenticated() || Boolean(request.session?.csrfToken);
     }
 
     private extractIdToken(req: Request): string | undefined {
@@ -155,12 +182,16 @@ export class AuthenticationController {
             throw new UnauthorizedException('User is not authenticated');
         }
 
+        const response: CsrfTokenResponse = this.getOrCreateCsrfToken(request);
+
+        this.logger.info('CSRF token provided to authenticated user');
+
+        return response;
+    }
+
+    private getOrCreateCsrfToken(request: Request): CsrfTokenResponse {
         try {
-            // Generate new token or retrieve existing from session
             const token: string = request.session?.csrfToken || this.csrfTokenService.generateToken(request);
-
-            this.logger.info('CSRF token provided to authenticated user');
-
             return new CsrfTokenResponse(token);
         } catch (error) {
             this.logger.error('Failed to generate CSRF token', error);
