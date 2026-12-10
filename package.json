@@ -90,6 +90,7 @@
         "@nestjs/schematics": "^11.1.0",
         "@nestjs/testing": "^11.1.27",
         "@swc/core": "^1.15.18",
+        "@testcontainers/kafka": "^12.2.2",
         "@testcontainers/postgresql": "^12.0.1",
         "@types/express": "^5.0.6",
         "@types/express-session": "^1.18.2",
