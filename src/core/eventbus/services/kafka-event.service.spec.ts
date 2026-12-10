@@ -595,6 +595,21 @@ describe('KafkaEventService', () => {
             },
         );
 
+        it('should throw if max.poll.interval.ms is smaller than session.timeout.ms', () => {
+            configService.getOrThrow.mockReturnValue({
+                ...defaultKafkaConfig,
+                SESSION_TIMEOUT: 300000,
+                MAX_POLL_INTERVAL: 200000,
+                HANDLER_TIMEOUT: 60000,
+                HANDLER_CANCEL_GRACE: 5000,
+            } satisfies KafkaConfig);
+
+            expect(() => new KafkaEventService(logger, kafka, configService)).toThrow(InvalidKafkaConfigError);
+            expect(() => new KafkaEventService(logger, kafka, configService)).toThrow(
+                'MAX_POLL_INTERVAL (200000ms) must not be smaller than SESSION_TIMEOUT (300000ms)',
+            );
+        });
+
         it('should not validate the timing values if kafka is disabled', () => {
             configService.getOrThrow.mockReturnValue({
                 ...defaultKafkaConfig,
