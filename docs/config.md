@@ -69,6 +69,32 @@ The template files for this are
 - [charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl)
 - [charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl)
 
+##### Schulconnex Push OIDC
+
+For local development, add the client secret to `SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS` in
+[config/secrets.json](../config/secrets.json). Use the registry's `oidc_client_secret_ref` as the key:
+
+```json
+{
+  "SCHULCONNEX": {
+    "PUSH_OIDC_CLIENT_SECRETS": {
+      "EXAMPLE_PROVIDER": "<dev-client-secret>"
+    }
+  }
+}
+```
+
+Only use `A-Z`, `0-9`, and `_` in the keys, and use nonblank strings for the secret values.
+As with Redis, environment variables override the secrets file. For example,
+`SCHULCONNEX_PUSH_OIDC_SECRET_EXAMPLE_PROVIDER` overrides only `EXAMPLE_PROVIDER`.
+
+Add each client secret to the same 1Password item as the other backend credentials for that stage.
+Use a key such as `push_oidc_client_secrets_EXAMPLE_PROVIDER`. The backend reads only fields with
+the `push_oidc_client_secrets_` prefix from the mounted Kubernetes Secret. The full suffix
+(`EXAMPLE_PROVIDER`, including the underscore) is the registry's `oidc_client_secret_ref`.
+Mounted values override the secrets file; explicit environment variables still take precedence.
+Adding a provider does not require a chart change. Restart the backend pods after secret changes.
+
 ## Developer Guide
 
 > [!CAUTION]

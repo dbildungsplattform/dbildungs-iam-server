@@ -9,7 +9,20 @@ import { JsonConfig, loadConfigFiles, loadEmailAppConfigFiles } from './index.js
 
 describe('configloader', () => {
     describe('loadConfigFiles', () => {
-        describe('when config is valid', () => {
+        beforeEach(() => {
+            vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', undefined);
+            for (const key of Object.keys(process.env)) {
+                if (key.startsWith('SCHULCONNEX_PUSH_OIDC_SECRET_')) {
+                    vi.stubEnv(key, undefined);
+                }
+            }
+        });
+
+        afterEach(() => {
+            vi.unstubAllEnvs();
+        });
+
+        describe('when the base config is valid', () => {
             let readFileSyncSpy: Mock;
 
             const config: DeepPartial<JsonConfig> = {
@@ -172,24 +185,88 @@ describe('configloader', () => {
                 OX: {
                     PASSWORD: 'password',
                 },
+                SCHULCONNEX: {
+                    PUSH_OIDC_CLIENT_SECRETS: { EXAMPLE_PROVIDER: 'local-example', LOCAL_PROVIDER: 'local-only' },
+                },
             };
 
             beforeEach(() => {
-                readFileSyncSpy = vi.spyOn(fs, 'readFileSync');
-                readFileSyncSpy
-                    .mockReturnValueOnce(JSON.stringify(config))
-                    .mockReturnValueOnce(JSON.stringify(secrets));
+                vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+                readFileSyncSpy = vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(config));
             });
 
             afterEach(() => {
-                vi.clearAllMocks();
+                vi.restoreAllMocks();
             });
 
             it('should return validated JsonConfig', () => {
-                vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+                readFileSyncSpy.mockReturnValueOnce(JSON.stringify(secrets));
+
                 const validatedConfig: JsonConfig = loadConfigFiles();
+
                 expect(validatedConfig).toBeInstanceOf(JsonConfig);
                 expect(readFileSyncSpy).toHaveBeenCalledTimes(2);
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toEqual(
+                    secrets.SCHULCONNEX?.PUSH_OIDC_CLIENT_SECRETS,
+                );
+            });
+
+            it('should override individual push OIDC secrets from the environment and preserve other entries', () => {
+                readFileSyncSpy.mockReturnValueOnce(JSON.stringify(secrets));
+                vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRET_EXAMPLE_PROVIDER', 'env-override');
+                vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRET_ENV_PROVIDER', 'env-only');
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toEqual({
+                    EXAMPLE_PROVIDER: 'env-override',
+                    LOCAL_PROVIDER: 'local-only',
+                    ENV_PROVIDER: 'env-only',
+                });
+            });
+
+            it('should load only push OIDC keys from the shared secret using the full suffix as the reference', () => {
+                const secretsDir: string = '/run/secrets/dbildungs-iam-server';
+                vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', secretsDir);
+                const readdirSyncSpy: Mock = vi.spyOn(fs, 'readdirSync');
+                readdirSyncSpy.mockReturnValue([
+                    'db-password',
+                    'push_oidc_client_secrets_EXAMPLE_PROVIDER',
+                    'push_oidc_client_secrets_OTHER',
+                ]);
+                readFileSyncSpy
+                    .mockReturnValueOnce(JSON.stringify(secrets))
+                    .mockReturnValueOnce('shared-example')
+                    .mockReturnValueOnce('shared-other');
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(readFileSyncSpy).toHaveBeenCalledTimes(4);
+                expect(readFileSyncSpy).toHaveBeenCalledWith(
+                    `${secretsDir}/push_oidc_client_secrets_EXAMPLE_PROVIDER`,
+                    'utf8',
+                );
+                expect(readFileSyncSpy).toHaveBeenCalledWith(`${secretsDir}/push_oidc_client_secrets_OTHER`, 'utf8');
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toEqual({
+                    EXAMPLE_PROVIDER: 'shared-example',
+                    LOCAL_PROVIDER: 'local-only',
+                    OTHER: 'shared-other',
+                });
+            });
+
+            it.each([
+                ['a non-object', 'not-an-object'],
+                ['an invalid reference', { 'not-uppercase': 'invalid-key' }],
+                ['a non-string secret', { EXAMPLE_PROVIDER: 123 }],
+                ['a blank secret', { EXAMPLE_PROVIDER: ' \t ' }],
+            ])('should reject a push OIDC secret map with %s', (_description: string, secretMap: unknown) => {
+                readFileSyncSpy.mockReturnValueOnce(
+                    JSON.stringify({ ...secrets, SCHULCONNEX: { PUSH_OIDC_CLIENT_SECRETS: secretMap } }),
+                );
+
+                expect(() => loadConfigFiles()).toThrow(
+                    'property SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS has failed the following constraints: isOidcClientSecretMap',
+                );
             });
         });
 
@@ -357,8 +434,9 @@ describe('configloader', () => {
                     throw new Error(`Unknown file ${name.toString()}`);
                 });
                 vi.spyOn(fs, 'readFileSync').mockReturnValueOnce(JSON.stringify(config));
-                loadConfigFiles();
+                const validatedConfig: JsonConfig = loadConfigFiles();
                 expect(existsSyncSpy).toHaveBeenCalledTimes(1);
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toBeUndefined();
             });
         });
 
