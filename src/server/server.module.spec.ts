@@ -8,6 +8,8 @@ import { ConfigTestModule, DatabaseTestModule, LoggingTestModule } from '../../t
 import { createMock } from '../../test/utils/createMock.js';
 import { ClassLogger } from '../core/logging/class-logger.js';
 import { createRedisSentinelOptions, type SentinelConnectionOptions } from '../core/redis/redis-client.js';
+import { EmailWebhookController } from '../modules/email-microservice/api/email-microservice-webhook.controller.js';
+import { EmailMicroserviceEventHandler } from '../modules/email-microservice/domain/email-microservice-event-handler.js';
 import { RedisConfig } from '../shared/config/redis.config.js';
 import { ServerConfigModule } from '../shared/config/server-config.module.js';
 import { ServerModule } from './server.module.js';
@@ -135,5 +137,10 @@ describe('ServerModule', () => {
                 expect(consumer.apply).toHaveBeenCalledOnce();
             },
         );
+    });
+
+    it('should register the email microservice webhook controller and event handler', () => {
+        expect(module.get(EmailWebhookController)).toBeInstanceOf(EmailWebhookController);
+        expect(module.get(EmailMicroserviceEventHandler)).toBeInstanceOf(EmailMicroserviceEventHandler);
     });
 });
