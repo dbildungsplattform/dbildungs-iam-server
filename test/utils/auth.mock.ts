@@ -1,6 +1,7 @@
 import { faker } from '@faker-js/faker';
-import { type CallHandler, type ExecutionContext, type NestInterceptor } from '@nestjs/common';
-import { type Request } from 'express';
+import { type CallHandler, type ExecutionContext, type INestApplication, type NestInterceptor } from '@nestjs/common';
+import { type NextFunction, type Request, type Response } from 'express';
+import session from 'express-session';
 import {
     type BaseClient,
     type ClientMetadata,
@@ -8,6 +9,7 @@ import {
     type IssuerMetadata,
     type UserinfoResponse as OidcUserinfoResponse,
 } from 'openid-client';
+import passport from 'passport';
 import { type Observable } from 'rxjs';
 import { UserinfoResponse } from '../../src/modules/authentication/api/userinfo.response.js';
 import {
@@ -141,6 +143,74 @@ export function createPassportUserMock(personPermissions?: PersonPermissions): P
         refresh_token: faker.string.uuid(),
         stepUpLevel: StepUpLevel.GOLD,
     };
+}
+
+export function configureSessionTestApp(
+    app: INestApplication,
+    sessionStore: session.MemoryStore,
+    getPassportUser: () => PassportUser,
+): void {
+    const testPassport: passport.Authenticator = new passport.Passport();
+    testPassport.serializeUser((_user: Express.User, done: (err: Error | null, id?: string) => void): void =>
+        done(null, 'test-user'),
+    );
+    testPassport.deserializeUser((_id: string, done: (err: Error | null, user?: PassportUser) => void): void =>
+        done(null, getPassportUser()),
+    );
+
+    app.use(
+        session({
+            secret: faker.string.alphanumeric(32),
+            resave: false,
+            saveUninitialized: false,
+            store: sessionStore,
+            cookie: {
+                secure: 'auto',
+                httpOnly: true,
+                sameSite: 'lax',
+            },
+        }),
+    );
+    app.use(testPassport.initialize({ userProperty: 'passportUser' }));
+    app.use(testPassport.session());
+    app.use((req: Request, res: Response, next: NextFunction): void => {
+        if (req.path !== '/test/session' || req.method !== 'POST') {
+            next();
+            return;
+        }
+
+        const finish: () => void = (): void => {
+            const csrfToken: unknown = req.query['csrfToken'];
+            if (typeof csrfToken === 'string') {
+                req.session.csrfToken = csrfToken;
+            }
+            res.sendStatus(204);
+        };
+
+        if (req.query['authenticated'] === 'false') {
+            finish();
+        } else {
+            req.logIn(getPassportUser(), (err?: Error): void => {
+                if (err) {
+                    next(err);
+                    return;
+                }
+                finish();
+            });
+        }
+    });
+}
+
+export function clearSessionStore(sessionStore: session.MemoryStore): Promise<void> {
+    return new Promise<void>((resolve: () => void, reject: (err: Error) => void): void => {
+        sessionStore.clear((err?: Error): void => {
+            if (err) {
+                reject(err);
+            } else {
+                resolve();
+            }
+        });
+    });
 }
 
 export function createOidcClientMock(clientFields?: Partial<BaseClient>): DeepMocked<BaseClient> {
