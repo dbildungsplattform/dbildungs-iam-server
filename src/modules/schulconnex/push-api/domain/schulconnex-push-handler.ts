@@ -1,3 +1,4 @@
+/* eslint-disable no-await-in-loop */
 import { EntityManager } from '@mikro-orm/core';
 import { EnsureRequestContext } from '@mikro-orm/decorators/legacy';
 import { Injectable } from '@nestjs/common';
@@ -63,6 +64,8 @@ type PushAdditionalData = {
 export class SchulconnexPushHandler {
     private readonly personUpdateMutexes: Map<PersonID, Mutex> = new Map();
 
+    private readonly rolleUpdateBatchSize: number = 100;
+
     public constructor(
         private readonly logger: ClassLogger,
         private readonly registryRepo: SchulconnexPushRegistryRepo,
@@ -111,66 +114,81 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
-        const affectedKontexte: Personenkontext<true>[] = await this.personenkontextRepo.findByRolleWithoutKlasse(
-            event.id,
-        );
-
-        const affectedPersonIds: PersonID[] = [
-            ...new Set(affectedKontexte.map((kontext: Personenkontext<true>): PersonID => kontext.personId)),
-        ];
-
         const errors: unknown[] = [];
 
-        for (const personId of affectedPersonIds) {
-            try {
-                // eslint-disable-next-line no-await-in-loop
-                await this.runExclusiveForPerson(personId, async (): Promise<Result<void, DomainError>> => {
-                    for (const registry of relevantRegistries) {
-                        try {
-                            let registryResult: Result<void, DomainError>;
+        let afterPersonId: PersonID | undefined;
 
-                            if (addedServiceProviderIds.includes(registry.serviceProviderId)) {
-                                // eslint-disable-next-line no-await-in-loop
-                                registryResult = await this.handleRolleAddedToRegistry(
-                                    event,
-                                    personId,
-                                    registry,
-                                    keepAlive,
-                                );
-                            } else {
-                                // eslint-disable-next-line no-await-in-loop
-                                registryResult = await this.handleRolleRemovedFromRegistry(
-                                    personId,
-                                    affectedKontexte,
-                                    registry,
-                                    keepAlive,
-                                );
-                            }
+        while (true) {
+            const affectedPersonIds: PersonID[] =
+                await this.personenkontextRepo.findPersonIdsByRolleWithoutKlassePaginated(
+                    event.id,
+                    this.rolleUpdateBatchSize,
+                    afterPersonId,
+                );
 
-                            if (!registryResult.ok) {
-                                errors.push(registryResult.error);
+            if (affectedPersonIds.length === 0) {
+                break;
+            }
+
+            const affectedKontexte: Personenkontext<true>[] =
+                await this.personenkontextRepo.findByRolleAndPersonIdsWithoutKlasse(event.id, affectedPersonIds);
+
+            for (const personId of affectedPersonIds) {
+                try {
+                    await this.runExclusiveForPerson(personId, async (): Promise<Result<void, DomainError>> => {
+                        for (const registry of relevantRegistries) {
+                            try {
+                                let registryResult: Result<void, DomainError>;
+
+                                if (addedServiceProviderIds.includes(registry.serviceProviderId)) {
+                                    registryResult = await this.handleRolleAddedToRegistry(
+                                        event,
+                                        personId,
+                                        registry,
+                                        keepAlive,
+                                    );
+                                } else {
+                                    registryResult = await this.handleRolleRemovedFromRegistry(
+                                        personId,
+                                        affectedKontexte,
+                                        registry,
+                                        keepAlive,
+                                    );
+                                }
+
+                                if (!registryResult.ok) {
+                                    errors.push(registryResult.error);
+
+                                    this.logger.logUnknownAsError(
+                                        `${logPrefix}: Registry ${registry.id} failed for person ${personId}`,
+                                        registryResult.error,
+                                    );
+                                }
+                            } catch (error: unknown) {
+                                errors.push(error);
 
                                 this.logger.logUnknownAsError(
                                     `${logPrefix}: Registry ${registry.id} failed for person ${personId}`,
-                                    registryResult.error,
+                                    error,
                                 );
                             }
-                        } catch (error: unknown) {
-                            errors.push(error);
-
-                            this.logger.logUnknownAsError(
-                                `${logPrefix}: Registry ${registry.id} failed for person ${personId}`,
-                                error,
-                            );
                         }
-                    }
 
-                    return Ok();
-                });
-            } catch (error: unknown) {
-                errors.push(error);
+                        return Ok();
+                    });
+                } catch (error: unknown) {
+                    errors.push(error);
 
-                this.logger.logUnknownAsError(`${logPrefix}: Processing failed for person ${personId}`, error);
+                    this.logger.logUnknownAsError(`${logPrefix}: Processing failed for person ${personId}`, error);
+                }
+            }
+
+            afterPersonId = affectedPersonIds[affectedPersonIds.length - 1];
+
+            keepAlive?.();
+
+            if (affectedPersonIds.length < this.rolleUpdateBatchSize) {
+                break;
             }
         }
 
@@ -392,7 +410,6 @@ export class SchulconnexPushHandler {
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         for (const pk of removedKontexte) {
-            // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
                 registry,
                 event.person.id,
@@ -475,7 +492,6 @@ export class SchulconnexPushHandler {
         }
 
         for (const pushKontext of pushKontexte) {
-            // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(registry, pushKontext);
 
             keepAlive?.();
@@ -554,14 +570,12 @@ export class SchulconnexPushHandler {
 
         for (const registry of registries) {
             const kontexte: KontextWithOrgaAndRolle[] =
-                // eslint-disable-next-line no-await-in-loop
                 await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
                     personId,
                     registry.serviceProviderId,
                 );
 
             if (kontexte.length > 0) {
-                // eslint-disable-next-line no-await-in-loop
                 const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
                     id: person.id,
                     vorname: person.vorname,
@@ -623,7 +637,6 @@ export class SchulconnexPushHandler {
 
         for (const registry of registries) {
             const kontexte: KontextWithOrgaAndRolle[] =
-                // eslint-disable-next-line no-await-in-loop
                 await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
                     personId,
                     registry.serviceProviderId,
@@ -648,7 +661,6 @@ export class SchulconnexPushHandler {
                     email,
                 };
 
-                // eslint-disable-next-line no-await-in-loop
                 const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
                     registry,
                     pushKontext,
@@ -784,7 +796,6 @@ export class SchulconnexPushHandler {
                 email: emails.value.get(personId),
             };
 
-            // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(registry, pushKontext);
 
             keepAlive?.();
@@ -824,7 +835,6 @@ export class SchulconnexPushHandler {
 
         // Fall 1.2 und 1.4: Kontexte zuerst löschen.
         for (const kontext of removedKontexte) {
-            // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
                 registry,
                 personId,

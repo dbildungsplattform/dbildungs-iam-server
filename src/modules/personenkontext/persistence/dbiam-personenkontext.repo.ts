@@ -754,11 +754,51 @@ export class DBiamPersonenkontextRepo {
         );
     }
 
-    public async findByRolleWithoutKlasse(rolleId: RolleID): Promise<Personenkontext<true>[]> {
+    public async findPersonIdsByRolleWithoutKlassePaginated(
+        rolleId: RolleID,
+        limit: number,
+        afterPersonId?: PersonID,
+    ): Promise<PersonID[]> {
+        const cursorClause: string = afterPersonId ? 'AND pk.person_id > ?' : '';
+
+        const query: string = `
+        SELECT DISTINCT pk.person_id
+        FROM public.personenkontext pk
+        INNER JOIN public.organisation o
+            ON o.id = pk.organisation_id
+        WHERE pk.rolle_id = ?
+            AND o.typ != ?
+            ${cursorClause}
+        ORDER BY pk.person_id ASC
+        LIMIT ?
+    `;
+
+        const params: (string | number)[] = afterPersonId
+            ? [rolleId, OrganisationsTyp.KLASSE, afterPersonId, limit]
+            : [rolleId, OrganisationsTyp.KLASSE, limit];
+
+        const rows: { person_id: PersonID }[] = await this.em.execute(query, params);
+
+        return rows.map((row: { person_id: PersonID }): PersonID => row.person_id);
+    }
+
+    public async findByRolleAndPersonIdsWithoutKlasse(
+        rolleId: RolleID,
+        personIds: PersonID[],
+    ): Promise<Personenkontext<true>[]> {
+        if (personIds.length === 0) {
+            return [];
+        }
+
         const personenKontexte: PersonenkontextEntity[] = await this.em.find(PersonenkontextEntity, {
             rolleId,
+            personId: {
+                $in: personIds,
+            },
             organisationId: {
-                typ: { $ne: OrganisationsTyp.KLASSE },
+                typ: {
+                    $ne: OrganisationsTyp.KLASSE,
+                },
             },
         });
 
