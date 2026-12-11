@@ -22,6 +22,7 @@ import { OrganisationEntity } from '../../organisation/persistence/organisation.
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { type Rolle } from '../../rolle/domain/rolle.js';
 import { RolleRepo } from '../../rolle/repo/rolle.repo.js';
+import { PersonenKontextModule } from '../../personenkontext/personenkontext.module.js';
 import { RolleModule } from '../../rolle/rolle.module.js';
 import { ServiceProviderInternalRepo } from '../repo/service-provider.internal.repo.js';
 import { ServiceProviderRepo } from '../repo/service-provider.repo.js';
@@ -51,6 +52,7 @@ describe('ServiceProviderModificationService', () => {
                 DatabaseTestModule.forRoot({ isDatabaseRequired: true }),
                 LoggingTestModule,
                 RolleModule,
+                PersonenKontextModule,
             ],
             providers: [ServiceProviderModificationService, ServiceProviderRepo, ServiceProviderInternalRepo],
         }).compile();

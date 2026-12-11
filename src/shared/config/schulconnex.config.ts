@@ -16,4 +16,9 @@ export class SchulconnexConfig {
     @IsInt()
     @IsPositive()
     public readonly PUSH_REQUEST_TIMEOUT_MS!: number;
+
+    /** Number of persons loaded at once when a Rollenerweiterung event affects many persons */
+    @IsInt()
+    @IsPositive()
+    public readonly PUSH_MAX_BATCH_SIZE!: number;
 }

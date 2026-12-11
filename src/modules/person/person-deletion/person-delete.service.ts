@@ -2,7 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { ClassLogger } from '../../../core/logging/class-logger.js';
 import { DomainError, EntityCouldNotBeDeleted } from '../../../shared/error/index.js';
 import { PersonenkontextEventKontextData } from '../../../shared/events/personenkontext-event.types.js';
-import { PersonID } from '../../../shared/types/aggregate-ids.types.js';
+import { PersonenkontextID, PersonID, ServiceProviderID } from '../../../shared/types/aggregate-ids.types.js';
 import { Personenkontext } from '../../personenkontext/domain/personenkontext.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { Rolle } from '../../rolle/domain/rolle.js';
@@ -72,12 +72,14 @@ export class PersonDeleteService {
                                         orgaId: personenKontext.organisationId,
                                         rolle: rolle.rollenart,
                                         orgaKennung: orgaKennung,
+                                        orgaTyp: organisation?.typ,
                                         // The itslearning event listener doesn't care about removed kontexte, only the current kontexte.
                                         // Instead of querying the DB for all relevant organisations, we just set a default value.
                                         isItslearningOrga: false,
                                         serviceProviderExternalSystems: rolle.serviceProviderData.map(
                                             (sp: ServiceProvider<true>) => sp.externalSystem,
                                         ),
+                                        serviceProviderIds: rolle.serviceProviderIds,
                                     };
                                 });
                         } else {
@@ -87,7 +89,21 @@ export class PersonDeleteService {
                 }),
             );
 
-            return { ok: true, value: removedPersonenkontexts };
+            const rollenerweiterungServiceProviderIds: Map<PersonenkontextID, ServiceProviderID[]> =
+                await this.personenkontextRepo.findRollenerweiterungServiceProviderIds(personenKontexts);
+
+            return {
+                ok: true,
+                value: removedPersonenkontexts.map((kontext: PersonenkontextEventKontextData) => ({
+                    ...kontext,
+                    serviceProviderIds: [
+                        ...new Set([
+                            ...kontext.serviceProviderIds!,
+                            ...(rollenerweiterungServiceProviderIds.get(kontext.id) ?? []),
+                        ]),
+                    ],
+                })),
+            };
         } catch (error) {
             this.logger.logUnknownAsError('Error while loading Kontexts of person to delete', error);
             return { ok: false, error: new EntityCouldNotBeDeleted('Person', personId) };

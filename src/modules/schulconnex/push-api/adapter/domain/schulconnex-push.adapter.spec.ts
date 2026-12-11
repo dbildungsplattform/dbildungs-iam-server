@@ -24,6 +24,7 @@ describe('SchulconnexPushAdapter', () => {
         new Date(),
         'service-provider-1',
         'http://localhost',
+        10,
     );
 
     beforeAll(async () => {

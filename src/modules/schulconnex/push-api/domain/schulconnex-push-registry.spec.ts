@@ -1,4 +1,4 @@
-import { SchulconnexPushRegistry } from './schulconnex-push-registry.js';
+import { DEFAULT_MAX_CONCURRENT_REQUESTS, SchulconnexPushRegistry } from './schulconnex-push-registry.js';
 
 describe('SchulconnexPushRegistry', () => {
     describe('construct', () => {
@@ -12,6 +12,7 @@ describe('SchulconnexPushRegistry', () => {
                 updatedAt,
                 'service-provider-1',
                 'http://localhost',
+                5,
             );
 
             expect(result).toBeInstanceOf(SchulconnexPushRegistry);
@@ -20,6 +21,7 @@ describe('SchulconnexPushRegistry', () => {
             expect(result.updatedAt).toBe(updatedAt);
             expect(result.serviceProviderId).toBe('service-provider-1');
             expect(result.baseUrl).toBe('http://localhost');
+            expect(result.maxConcurrentRequests).toBe(5);
         });
     });
 
@@ -36,6 +38,17 @@ describe('SchulconnexPushRegistry', () => {
             expect(result.updatedAt).toBeUndefined();
             expect(result.serviceProviderId).toBe('service-provider-1');
             expect(result.baseUrl).toBe('http://localhost');
+            expect(result.maxConcurrentRequests).toBe(DEFAULT_MAX_CONCURRENT_REQUESTS);
+        });
+
+        it('should use the given maximum of concurrent requests', () => {
+            const result: SchulconnexPushRegistry<false> = SchulconnexPushRegistry.createNew(
+                'service-provider-1',
+                'http://localhost',
+                3,
+            );
+
+            expect(result.maxConcurrentRequests).toBe(3);
         });
     });
 });

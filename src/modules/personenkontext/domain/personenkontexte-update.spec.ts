@@ -8,6 +8,7 @@ import {
     DoFactory,
     PersonPermissionsMock,
 } from '../../../../test/utils/index.js';
+import { type PersonenkontextUpdatedEvent } from '../../../shared/events/personenkontext-updated.event.js';
 import { EventRoutingLegacyKafkaService } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
 import { ClassLogger } from '../../../core/logging/class-logger.js';
 import { DuplicatePersonalnummerError } from '../../../shared/error/duplicate-personalnummer.error.js';
@@ -476,10 +477,29 @@ describe('PersonenkontexteUpdate', () => {
                 dBiamPersonenkontextRepoInternalMock.save.mockResolvedValueOnce(pk2);
 
                 dBiamPersonenkontextRepoInternalMock.delete.mockResolvedValueOnce();
+                dBiamPersonenkontextRepoMock.findRollenerweiterungServiceProviderIds.mockResolvedValueOnce(
+                    new Map([[pk2.id, ['sp-erweiterung']]]),
+                );
 
                 const updateResult: Personenkontext<true>[] | PersonenkontexteUpdateError = await sut.update();
 
                 expect(updateResult).toBeInstanceOf(Array);
+                expect(dBiamPersonenkontextRepoMock.findRollenerweiterungServiceProviderIds).toHaveBeenCalledWith([
+                    pk2,
+                    pk1,
+                ]);
+                const [event]: [PersonenkontextUpdatedEvent] = vi.mocked(
+                    module.get(EventRoutingLegacyKafkaService).publish,
+                ).mock.lastCall as [PersonenkontextUpdatedEvent];
+                expect(event.removedKontexte).toEqual([
+                    expect.objectContaining({
+                        id: pk2.id,
+                        serviceProviderIds: [...mapRollen.get(pk2.rolleId)!.serviceProviderIds, 'sp-erweiterung'],
+                    }),
+                ]);
+                expect(event.currentKontexte).toEqual([
+                    expect.objectContaining({ id: pk1.id, serviceProviderIds: rolle.serviceProviderIds }),
+                ]);
             });
 
             it('should log if delete from DB fails', async () => {

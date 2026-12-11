@@ -193,5 +193,6 @@ export default (): Config => ({
         PUSH_MAX_ATTEMPTS: envToOptionalInteger('SCHULCONNEX_PUSH_MAX_ATTEMPTS'),
         PUSH_RETRY_DELAY_MS: envToOptionalInteger('SCHULCONNEX_PUSH_RETRY_DELAY_MS'),
         PUSH_REQUEST_TIMEOUT_MS: envToOptionalInteger('SCHULCONNEX_PUSH_REQUEST_TIMEOUT_MS'),
+        PUSH_MAX_BATCH_SIZE: envToOptionalInteger('SCHULCONNEX_PUSH_MAX_BATCH_SIZE'),
     },
 });

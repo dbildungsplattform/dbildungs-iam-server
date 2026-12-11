@@ -1,12 +1,16 @@
 import { HttpModule, HttpService } from '@nestjs/axios';
+import { type ConfigService } from '@nestjs/config';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { AxiosError, type AxiosResponse } from 'axios';
-import { of, throwError } from 'rxjs';
+import { finalize, of, Subject, throwError } from 'rxjs';
 import { createServer, type AddressInfo, type Server as NetServer, type Socket } from 'node:net';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi, type MockInstance } from 'vitest';
 
 import { ConfigTestModule, LoggingTestModule } from '../../../../../../test/utils/index.js';
+import { Ok } from '../../../../../shared/util/result.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
+import { type ServerConfig } from '../../../../../shared/config/index.js';
+import { type SchulconnexConfig } from '../../../../../shared/config/schulconnex.config.js';
 import { SchulconnexPushError } from '../../../../../shared/error/index.js';
 import { PersonenInfoKontextOrganisationDtoV2 } from '../../../api/personinfo/v2/person-info-kontext-organisation.response.v2.js';
 import { PersonInfoKontextDtoV2 } from '../../../api/personinfo/v2/person-info-kontext.response.v2.js';
@@ -25,7 +29,7 @@ import {
 import { SchulconnexPushApiClient } from './schulconnex-push-api.client.js';
 
 function createRegistry(baseUrl: string): SchulconnexPushRegistry<true> {
-    return SchulconnexPushRegistry.construct('registry-1', new Date(), new Date(), 'service-provider-1', baseUrl);
+    return SchulconnexPushRegistry.construct('registry-1', new Date(), new Date(), 'service-provider-1', baseUrl, 10);
 }
 
 function createKontext(overrides: Partial<PersonInfoKontextDtoV2> = {}): PersonInfoKontextDtoV2 {
@@ -263,12 +267,13 @@ describe('SchulconnexPushApiClient', () => {
             }
         });
 
-        it('should not retry on client errors', async () => {
+        it('should neither retry nor accept a 404 on upserts', async () => {
             const requestSpy: MockInstance = vi.spyOn(httpService, 'request');
 
-            const result: Result<void, unknown> = await sut.deletePerson(
+            const result: Result<void, unknown> = await sut.upsertPerson(
                 createRegistry(`${server.url}/unknown-prefix`),
                 'person-1',
+                new PersonInfoPersonDtoV2({ familienname: 'Test', vorname: 'Anna', familiennamen: 'Test' }),
             );
 
             expectPushError(result);
@@ -286,14 +291,33 @@ describe('SchulconnexPushApiClient', () => {
             expect(requestSpy).toHaveBeenCalledTimes(2);
         });
 
-        it.each([400, 404])('should not retry on status %s', async (status: number) => {
+        it('should neither retry nor accept other client errors on deletions', async () => {
             const requestSpy: MockInstance = vi
                 .spyOn(httpService, 'request')
-                .mockReturnValue(throwError(() => createAxiosError(status)));
+                .mockReturnValue(throwError(() => createAxiosError(400)));
 
             const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
             expect(result.ok).toBe(false);
+            expect(requestSpy).toHaveBeenCalledTimes(1);
+        });
+
+        it.each([
+            ['person', 404],
+            ['person', 410],
+            ['personenkontext', 404],
+            ['personenkontext', 410],
+        ])('should treat deleting an unknown %s (status %s) as success', async (resource: string, status: number) => {
+            const requestSpy: MockInstance = vi
+                .spyOn(httpService, 'request')
+                .mockReturnValue(throwError(() => createAxiosError(status)));
+
+            const result: Result<void, unknown> =
+                resource === 'person'
+                    ? await sut.deletePerson(registry, 'person-1')
+                    : await sut.deletePersonenkontext(registry, 'person-1', 'kontext-1');
+
+            expect(result.ok).toBe(true);
             expect(requestSpy).toHaveBeenCalledTimes(1);
         });
 
@@ -307,6 +331,210 @@ describe('SchulconnexPushApiClient', () => {
 
             expect(result.ok).toBe(true);
             expect(requestSpy).toHaveBeenCalledTimes(2);
+        });
+    });
+
+    describe('concurrency limit', () => {
+        let limitedSut: SchulconnexPushApiClient;
+        let limitedRegistry: SchulconnexPushRegistry<true>;
+        let inFlight: number;
+        let maxInFlight: number;
+        let pending: Subject<AxiosResponse>[];
+
+        function createLimitedRegistry(
+            id: string,
+            maxConcurrentRequests: number,
+            updatedAt: Date = new Date('2026-01-01T00:00:00.000Z'),
+        ): SchulconnexPushRegistry<true> {
+            return SchulconnexPushRegistry.construct(
+                id,
+                new Date('2026-01-01T00:00:00.000Z'),
+                updatedAt,
+                'service-provider-1',
+                server.url,
+                maxConcurrentRequests,
+            );
+        }
+
+        /** Completes the oldest pending request */
+        function completeNext(): void {
+            const request: Subject<AxiosResponse> = pending.shift()!;
+            request.next({} as AxiosResponse);
+            request.complete();
+        }
+
+        async function settle(): Promise<void> {
+            await new Promise<void>((resolve: () => void): void => {
+                setImmediate(resolve);
+            });
+        }
+
+        beforeEach(() => {
+            const config: SchulconnexConfig = {
+                LIMIT_PERSONENINFO: 1,
+                PUSH_MAX_ATTEMPTS: 2,
+                PUSH_RETRY_DELAY_MS: 20,
+                PUSH_REQUEST_TIMEOUT_MS: 200,
+                PUSH_MAX_BATCH_SIZE: 1,
+            };
+            limitedSut = new SchulconnexPushApiClient(httpService, loggerMock, {
+                getOrThrow: () => config,
+            } as unknown as ConfigService<ServerConfig>);
+            limitedRegistry = createLimitedRegistry('registry-limited', 2);
+            inFlight = 0;
+            maxInFlight = 0;
+            pending = [];
+            vi.spyOn(httpService, 'request').mockImplementation(() => {
+                const request: Subject<AxiosResponse> = new Subject();
+                inFlight++;
+                maxInFlight = Math.max(maxInFlight, inFlight);
+                pending.push(request);
+                return request.pipe(finalize(() => inFlight--));
+            });
+        });
+
+        it('should send at most maxConcurrentRequests requests to a registry at the same time', async () => {
+            const results: Promise<Result<void, unknown>[]> = Promise.all(
+                ['person-1', 'person-2', 'person-3', 'person-4', 'person-5'].map((personId: string) =>
+                    limitedSut.deletePerson(limitedRegistry, personId),
+                ),
+            );
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+
+            completeNext();
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(3);
+
+            while (pending.length > 0) {
+                completeNext();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+            }
+
+            await expect(results).resolves.toEqual(Array(5).fill(Ok()));
+            expect(maxInFlight).toBe(2);
+        });
+
+        it('should free the slot while waiting for a retry', async () => {
+            const singleSlot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-single', 1);
+            vi.mocked(httpService.request).mockImplementationOnce(() => throwError(() => createAxiosError(503)));
+
+            const retried: Promise<Result<void, unknown>> = limitedSut.deletePerson(singleSlot, 'person-1');
+            await settle();
+            const other: Promise<Result<void, unknown>> = limitedSut.deletePerson(singleSlot, 'person-2');
+            await settle();
+
+            // The second request got the slot during the retry delay of the first one
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+            completeNext();
+            await vi.waitFor(() => expect(httpService.request).toHaveBeenCalledTimes(3));
+            completeNext();
+
+            await expect(Promise.all([retried, other])).resolves.toEqual([Ok(), Ok()]);
+        });
+
+        it('should limit each registry independently', async () => {
+            const otherRegistry: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-other', 2);
+
+            const results: Promise<Result<void, unknown>[]> = Promise.all([
+                limitedSut.deletePerson(limitedRegistry, 'person-1'),
+                limitedSut.deletePerson(limitedRegistry, 'person-2'),
+                limitedSut.deletePerson(otherRegistry, 'person-1'),
+                limitedSut.deletePerson(otherRegistry, 'person-2'),
+            ]);
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(4);
+
+            while (pending.length > 0) {
+                completeNext();
+            }
+            await expect(results).resolves.toEqual(Array(4).fill(Ok()));
+        });
+
+        it('should apply the limit of a newer registry snapshot to running and waiting requests', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-changed', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-changed',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
+            );
+
+            const results: Promise<Result<void, unknown>[]> = Promise.all([
+                limitedSut.deletePerson(oldSnapshot, 'person-1'),
+                limitedSut.deletePerson(oldSnapshot, 'person-2'),
+                limitedSut.deletePerson(oldSnapshot, 'person-3'),
+            ]);
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(1);
+
+            // The newer snapshot raises the limit for the waiting requests as well
+            const newer: Promise<Result<void, unknown>> = limitedSut.deletePerson(newSnapshot, 'person-4');
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+            expect(maxInFlight).toBe(2);
+
+            while (pending.length > 0) {
+                completeNext();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+            }
+            await expect(Promise.all([results, newer])).resolves.toEqual([Array(3).fill(Ok()), Ok()]);
+        });
+
+        it('should not revert to the limit of an older registry snapshot', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-stale', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-stale',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
+            );
+
+            const newer: Promise<Result<void, unknown>> = limitedSut.deletePerson(newSnapshot, 'person-1');
+            await settle();
+            const stale: Promise<Result<void, unknown>> = limitedSut.deletePerson(oldSnapshot, 'person-2');
+            await settle();
+
+            // A stale limit of 1 would keep the second request waiting
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+
+            while (pending.length > 0) {
+                completeNext();
+            }
+            await expect(Promise.all([newer, stale])).resolves.toEqual([Ok(), Ok()]);
+        });
+
+        it('should keep counting requests when old and new snapshots alternate', async () => {
+            const oldSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry('registry-alternating', 1);
+            const newSnapshot: SchulconnexPushRegistry<true> = createLimitedRegistry(
+                'registry-alternating',
+                2,
+                new Date('2026-02-01T00:00:00.000Z'),
+            );
+
+            const results: Promise<Result<void, unknown>[]> = Promise.all(
+                ['person-1', 'person-2', 'person-3', 'person-4', 'person-5', 'person-6'].map(
+                    (personId: string, index: number) =>
+                        limitedSut.deletePerson(index % 2 === 0 ? newSnapshot : oldSnapshot, personId),
+                ),
+            );
+            await settle();
+
+            expect(httpService.request).toHaveBeenCalledTimes(2);
+
+            while (pending.length > 0) {
+                completeNext();
+                // eslint-disable-next-line no-await-in-loop
+                await settle();
+            }
+
+            await expect(results).resolves.toEqual(Array(6).fill(Ok()));
+            expect(maxInFlight).toBe(2);
         });
     });
 });

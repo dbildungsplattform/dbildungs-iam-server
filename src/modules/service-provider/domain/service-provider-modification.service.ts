@@ -3,7 +3,11 @@ import { difference, isEqual } from 'lodash-es';
 
 import { EventRoutingLegacyKafkaService } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
-import { RollenerweiterungDeletedEvent } from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import {
+    RollenerweiterungAffectedPerson,
+    RollenerweiterungDeletedEvent,
+} from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { DomainError } from '../../../shared/error/domain.error.js';
 import { EntityNotFoundError } from '../../../shared/error/entity-not-found.error.js';
 import { MissingPermissionsError } from '../../../shared/error/missing-permissions.error.js';
@@ -53,6 +57,7 @@ export class ServiceProviderModificationService {
         private readonly rolleRepo: RolleRepo,
         private readonly rollenerweiterungRepo: RollenerweiterungRepo,
         private readonly eventRouting: EventRoutingLegacyKafkaService,
+        private readonly personenkontextRepo: DBiamPersonenkontextRepo,
     ) {}
 
     public async create(
@@ -175,6 +180,17 @@ export class ServiceProviderModificationService {
     ): Promise<Result<null, DomainError>> {
         const affected: Rollenerweiterung<true>[] =
             await this.rollenerweiterungRepo.findByServiceProviderIdAndRollenarten(serviceProviderId, rollenarten);
+        // Captured before deleting, as the Personenkontexte may be deleted before the events are processed
+        const affectedPersons: RollenerweiterungAffectedPerson[][] = [];
+        for (const rollenerweiterung of affected) {
+            affectedPersons.push(
+                // eslint-disable-next-line no-await-in-loop
+                await this.personenkontextRepo.findAllNonKlassenKontexteWithRolleInOrganisationTree(
+                    rollenerweiterung.organisationId,
+                    rollenerweiterung.rolleId,
+                ),
+            );
+        }
 
         const deleteResult: Result<null, DomainError> =
             rollenarten === undefined
@@ -186,16 +202,18 @@ export class ServiceProviderModificationService {
 
         if (deleteResult.ok) {
             this.eventRouting.publishMultiple(
-                affected.map((rollenerweiterung: Rollenerweiterung<true>) => ({
+                affected.map((rollenerweiterung: Rollenerweiterung<true>, index: number) => ({
                     legacyEvent: new RollenerweiterungDeletedEvent(
                         rollenerweiterung.organisationId,
                         rollenerweiterung.rolleId,
                         rollenerweiterung.serviceProviderId,
+                        affectedPersons[index],
                     ),
                     kafkaEvent: new KafkaRollenerweiterungDeletedEvent(
                         rollenerweiterung.organisationId,
                         rollenerweiterung.rolleId,
                         rollenerweiterung.serviceProviderId,
+                        affectedPersons[index],
                     ),
                 })),
             );

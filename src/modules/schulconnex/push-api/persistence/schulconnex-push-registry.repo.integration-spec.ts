@@ -40,11 +40,14 @@ describe('SchulconnexPushRegistryRepo', () => {
         await em.nativeDelete(SchulconnexPushRegistryEntity, {});
     });
 
-    async function createAndPersistPushRegistry(baseUrl?: string): Promise<SchulconnexPushRegistryEntity> {
+    async function createAndPersistPushRegistry(
+        maxConcurrentRequests?: number,
+    ): Promise<SchulconnexPushRegistryEntity> {
         const serviceProvider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
         const entity: SchulconnexPushRegistryEntity = em.create(SchulconnexPushRegistryEntity, {
             serviceProvider: em.getReference(ServiceProviderEntity, serviceProvider.id),
-            baseUrl: baseUrl ?? faker.internet.url(),
+            baseUrl: faker.internet.url(),
+            ...(maxConcurrentRequests === undefined ? {} : { maxConcurrentRequests }),
         });
         await em.persist(entity).flush();
 
@@ -53,7 +56,7 @@ describe('SchulconnexPushRegistryRepo', () => {
 
     describe('findById', () => {
         it('should return the registry if it exists', async () => {
-            const entity: SchulconnexPushRegistryEntity = await createAndPersistPushRegistry();
+            const entity: SchulconnexPushRegistryEntity = await createAndPersistPushRegistry(3);
 
             const result: Option<SchulconnexPushRegistry<true>> = await sut.findById(entity.id);
 
@@ -63,7 +66,24 @@ describe('SchulconnexPushRegistryRepo', () => {
                 updatedAt: entity.updatedAt,
                 serviceProviderId: entity.serviceProvider.id,
                 baseUrl: entity.baseUrl,
+                maxConcurrentRequests: 3,
             });
+        });
+
+        it('should default to 10 concurrent requests', async () => {
+            const entity: SchulconnexPushRegistryEntity = await createAndPersistPushRegistry();
+
+            const result: Option<SchulconnexPushRegistry<true>> = await sut.findById(entity.id);
+
+            expect(result?.maxConcurrentRequests).toBe(10);
+        });
+
+        it('should reject a maximum of concurrent requests below 1', async () => {
+            await expect(createAndPersistPushRegistry(0)).rejects.toThrow(
+                /schulconnex_push_registry_max_concurrent_requests_check/,
+            );
+            // The rejected entity stays in the unit of work and would be flushed again by later tests
+            em.clear();
         });
 
         it('should return null if the registry does not exist', async () => {

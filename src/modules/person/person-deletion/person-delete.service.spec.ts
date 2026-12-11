@@ -1,6 +1,7 @@
 import { createMock, type DeepMocked } from '../../../../test/utils/createMock.js';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { faker } from '@faker-js/faker';
+import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { PersonDeleteService } from './person-delete.service.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { PersonRepository } from '../persistence/person.repository.js';
@@ -124,10 +125,16 @@ describe('PersonDeleteService', () => {
                 personenkontextMock.getRolle = vi.fn().mockResolvedValueOnce(
                     DoFactory.createRolle(true, {
                         serviceProviderData: [DoFactory.createServiceProvider(true)],
+                        serviceProviderIds: ['sp-direct', 'sp-both'],
                     }),
                 );
-                personenkontextMock.getOrganisation = vi.fn().mockResolvedValueOnce(DoFactory.createOrganisation(true));
+                personenkontextMock.getOrganisation = vi
+                    .fn()
+                    .mockResolvedValueOnce(DoFactory.createOrganisation(true, { typ: OrganisationsTyp.KLASSE }));
                 personenkontextRepoMock.findByPerson.mockResolvedValueOnce([personenkontextMock]);
+                personenkontextRepoMock.findRollenerweiterungServiceProviderIds.mockResolvedValueOnce(
+                    new Map([['dummy-id', ['sp-both', 'sp-erweiterung']]]),
+                );
                 personRepositoryMock.deletePerson.mockResolvedValueOnce({ ok: true, value: undefined });
 
                 const res: Result<void, DomainError> = await sut.deletePerson(
@@ -137,6 +144,16 @@ describe('PersonDeleteService', () => {
 
                 expect(res.ok).toBeTruthy();
                 expect(loggerMock.error).toHaveBeenCalledTimes(0);
+                expect(personenkontextRepoMock.findRollenerweiterungServiceProviderIds).toHaveBeenCalledWith([
+                    personenkontextMock,
+                ]);
+                expect(personRepositoryMock.deletePerson).toHaveBeenCalledWith(expect.any(String), expect.anything(), [
+                    expect.objectContaining({
+                        id: 'dummy-id',
+                        orgaTyp: OrganisationsTyp.KLASSE,
+                        serviceProviderIds: ['sp-direct', 'sp-both', 'sp-erweiterung'],
+                    }),
+                ]);
             });
         });
     });
@@ -171,6 +188,7 @@ describe('PersonDeleteService', () => {
                 );
                 personenkontextMock.getOrganisation = vi.fn().mockResolvedValueOnce(DoFactory.createOrganisation(true));
                 personenkontextRepoMock.findByPerson.mockResolvedValueOnce([personenkontextMock]);
+                personenkontextRepoMock.findRollenerweiterungServiceProviderIds.mockResolvedValueOnce(new Map());
                 personRepositoryMock.deletePersonAfterDeadlineExceeded.mockResolvedValueOnce({
                     ok: true,
                     value: undefined,
