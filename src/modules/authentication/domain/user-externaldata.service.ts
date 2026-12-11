@@ -6,9 +6,12 @@ import { DomainError } from '../../../shared/error/domain.error.js';
 import { EntityNotFoundError } from '../../../shared/error/entity-not-found.error.js';
 import { MissingPermissionsError } from '../../../shared/error/missing-permissions.error.js';
 import { MultipleRollenartenError } from '../../../shared/error/multiple-rollenarten.error.js';
-import { PersonID, RolleID } from '../../../shared/types/index.js';
+import { OrganisationID, PersonID, RolleID } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
+import { Organisation } from '../../organisation/domain/organisation.js';
+import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
+import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 import { Person } from '../../person/domain/person.js';
 import { PersonRepository } from '../../person/persistence/person.repository.js';
 import {
@@ -29,6 +32,8 @@ type PermittedPersonenkontext = {
     dstNr?: string;
     rolleId: RolleID;
     rollenart: RollenArt;
+    organisationId?: OrganisationID;
+    organisationTyp?: OrganisationsTyp;
 };
 
 type PermittedPersonenkontextRequiredFields = Required<PermittedPersonenkontext>;
@@ -44,6 +49,7 @@ export type UserExternalData = OptionalEmailData & {
     nachname: string;
     rollenart?: RollenArt;
     personenkontexte: Pick<PermittedPersonenkontextRequiredFields, 'dstNr' | 'rolleId'>[];
+    schulenVonBehoerden?: string[];
 };
 
 @Injectable()
@@ -52,12 +58,14 @@ export class UserExternaldataService {
         private readonly personenkontextRepo: DBiamPersonenkontextRepo,
         private readonly personRepository: PersonRepository,
         private readonly emailResolverService: EmailResolverService,
+        private readonly organisationRepository: OrganisationRepository,
     ) {}
 
     public async getExternalData(
         keycloakSub: string,
         keycloakClientId: string,
         includeEmailAddress: boolean,
+        includeSchulenVonBehoerden: boolean = false,
     ): Promise<Result<UserExternalData, DomainError>> {
         const person: Option<Person<true>> = await this.personRepository.findByKeycloakUserId(keycloakSub);
         if (!person) {
@@ -100,10 +108,36 @@ export class UserExternaldataService {
             ...emailDataResult.value,
         };
 
+        if (includeSchulenVonBehoerden) {
+            userExternalData.schulenVonBehoerden = await this.findSchulenVonBehoerden(permittedPersonenkontexte);
+        }
+
         return Ok(userExternalData);
     }
 
     // ----
+
+    private async findSchulenVonBehoerden(permittedPersonenkontexte: PermittedPersonenkontext[]): Promise<string[]> {
+        const behoerdenIds: OrganisationID[] = uniq(
+            permittedPersonenkontexte.flatMap((pk: PermittedPersonenkontext) =>
+                pk.organisationTyp === OrganisationsTyp.BEHOERDE && pk.organisationId ? [pk.organisationId] : [],
+            ),
+        );
+        if (behoerdenIds.length === 0) {
+            return [];
+        }
+
+        const childOrganisationen: Organisation<true>[] = await this.organisationRepository.findChildOrgasForIds(
+            behoerdenIds,
+            true,
+        );
+
+        return uniq(
+            childOrganisationen.flatMap((orga: Organisation<true>) =>
+                orga.typ === OrganisationsTyp.SCHULE && orga.kennung ? [orga.kennung] : [],
+            ),
+        );
+    }
 
     private async findPermittedPersonenkontexte(
         personId: PersonID,
@@ -212,6 +246,8 @@ export class UserExternaldataService {
                 dstNr: pk.kennung,
                 rolleId: pk.rolleId,
                 rollenart: pk.rollenart,
+                organisationId: pk.organisationId,
+                organisationTyp: pk.organisationTyp,
             }),
         );
 

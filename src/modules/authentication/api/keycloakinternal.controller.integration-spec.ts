@@ -32,6 +32,7 @@ import { UserExternaldataService } from '../domain/user-externaldata.service.js'
 import { AuthenticationExceptionFilter } from './authentication-exception-filter.js';
 import { UserExternalDataV2Response } from './externaldata/user-externaldata-v2.response.js';
 import { KeycloakInternalController } from './keycloakinternal.controller.js';
+import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 
 describe('KeycloakInternalController', () => {
     let module: TestingModule;
@@ -56,6 +57,7 @@ describe('KeycloakInternalController', () => {
                 UserExternaldataService,
                 ExternalDataCacheInterceptor,
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
+                { provide: OrganisationRepository, useValue: createMock(OrganisationRepository) },
                 { provide: APP_FILTER, useClass: ValidationExceptionFilter },
                 { provide: APP_FILTER, useClass: AuthenticationExceptionFilter },
                 { provide: APP_FILTER, useClass: SharedExceptionFilter },

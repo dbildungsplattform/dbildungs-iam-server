@@ -29,19 +29,28 @@ export class UserExternalDataV2Response {
     @ApiPropertyOptional()
     public oxLoginId?: string;
 
-    private constructor(userExternalData: UserExternalData) {
+    protected constructor(userExternalData: UserExternalData) {
         this.personId = userExternalData.personId;
         this.vorname = userExternalData.vorname;
         this.nachname = userExternalData.nachname;
         this.rollenart = userExternalData.rollenart;
         this.personenkontexte = this.mapToPersonenkontexte(userExternalData.personenkontexte);
-        this.dienststellenNummern = this.mapToDienststellenNummern(userExternalData.personenkontexte);
+        this.dienststellenNummern = this.mapToDienststellenNummern(
+            userExternalData.personenkontexte,
+            userExternalData.schulenVonBehoerden ?? [],
+        );
         this.emailAdresse = userExternalData.emailAdresse;
         this.oxLoginId = userExternalData.oxLoginId;
     }
 
-    private mapToDienststellenNummern(personenkontexte: { dstNr: string; rolleId: string }[]): string[] {
-        return uniq(personenkontexte.map((pk: { dstNr: string; rolleId: string }) => pk.dstNr));
+    private mapToDienststellenNummern(
+        personenkontexte: { dstNr: string; rolleId: string }[],
+        schulenVonBehoerden: string[],
+    ): string[] {
+        return uniq([
+            ...personenkontexte.map((pk: { dstNr: string; rolleId: string }) => pk.dstNr),
+            ...schulenVonBehoerden,
+        ]);
     }
 
     private mapToPersonenkontexte(
