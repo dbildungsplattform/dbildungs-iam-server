@@ -15,10 +15,13 @@ import { type OxServerConfig } from './ox-server.config.js';
 import { type PortalConfig } from './portal.config.js';
 import { type PrivacyIdeaConfig } from './privacyidea.config.js';
 import { type RedisConfig } from './redis.config.js';
+import { RedisSentinelNodeConfig } from './redis-sentinel-node.config.js';
 import { type SchulconnexConfig } from './schulconnex.config.js';
 import { type SystemConfig } from './system.config.js';
 import { envToEnumArray, envToOptionalBoolean, envToOptionalInteger } from './utils.js';
 import { type VidisConfig } from './vidis.config.js';
+import { plainToInstance } from 'class-transformer';
+import { SharedDomainError } from '../error/shared-domain.error.js';
 
 export type Config = {
     DB: Partial<DbConfig>;
@@ -41,6 +44,20 @@ export type Config = {
     EMAIL_MICROSERVICE: Partial<EmailMicroserviceConfig>;
     SCHULCONNEX: Partial<SchulconnexConfig>;
 };
+
+function sentinelNodesFromEnv(): RedisSentinelNodeConfig[] | undefined {
+    const value: string | undefined = process.env['REDIS_SENTINEL_NODES'];
+    if (!value) {
+        return undefined;
+    }
+
+    const nodes: unknown = JSON.parse(value);
+    if (!Array.isArray(nodes)) {
+        throw new SharedDomainError('REDIS_SENTINEL_NODES must be a JSON array', 'REDIS_CONFIGURATION_ERROR');
+    }
+
+    return plainToInstance(RedisSentinelNodeConfig, nodes);
+}
 
 export default (): Config => ({
     DB: {
@@ -84,6 +101,10 @@ export default (): Config => ({
     REDIS: {
         PASSWORD: process.env['REDIS_PASSWORD'],
         HOST: process.env['REDIS_HOST'],
+        SENTINEL_ENABLED: envToOptionalBoolean('REDIS_SENTINEL_ENABLED'),
+        SENTINEL_MASTER_NAME: process.env['REDIS_SENTINEL_MASTER_NAME'],
+        SENTINEL_NODES: sentinelNodesFromEnv(),
+        SENTINEL_USE_TLS: envToOptionalBoolean('REDIS_SENTINEL_USE_TLS'),
     },
     ITSLEARNING: {
         ENABLED: envToOptionalBoolean('ITSLEARNING_ENABLED'),
@@ -145,6 +166,9 @@ export default (): Config => ({
         GROUP_ID: process.env['KAFKA_GROUP_ID'],
         SESSION_TIMEOUT: envToOptionalInteger('KAFKA_SESSION_TIMEOUT'),
         HEARTBEAT_INTERVAL: envToOptionalInteger('KAFKA_HEARTBEAT_INTERVAL'),
+        MAX_POLL_INTERVAL: envToOptionalInteger('KAFKA_MAX_POLL_INTERVAL'),
+        HANDLER_TIMEOUT: envToOptionalInteger('KAFKA_HANDLER_TIMEOUT'),
+        HANDLER_CANCEL_GRACE: envToOptionalInteger('KAFKA_HANDLER_CANCEL_GRACE'),
         ENABLED: envToOptionalBoolean('KAFKA_ENABLED'),
         SSL_ENABLED: envToOptionalBoolean('KAFKA_SSL_ENABLED'),
         SSL_CA_PATH: process.env['KAFKA_SSL_CA_PATH'],

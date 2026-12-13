@@ -35,7 +35,7 @@ import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.j
 import { KafkaEventHandler } from '../../../core/eventbus/decorators/kafka-event-handler.decorator.js';
 import { KafkaPersonExternalSystemsSyncEvent } from '../../../shared/events/kafka-person-external-systems-sync.event.js';
 import { EnsureRequestContext } from '@mikro-orm/decorators/legacy';
-import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
+import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { EntityManager } from '@mikro-orm/core';
 
 export type UpsertSyncTarget = {
@@ -135,9 +135,11 @@ export class ItsLearningSyncEventHandler {
         personIds: PersonID[],
         eventId: string,
         keepAlive: () => void,
+        signal?: AbortSignal,
     ): Promise<void> {
         const targets: PersonSyncTarget[] = [];
         for (const personId of personIds) {
+            signal?.throwIfAborted();
             try {
                 // eslint-disable-next-line no-await-in-loop
                 const target: Option<PersonSyncTarget> = await this.determineSyncTarget(personId, eventId);
@@ -159,13 +161,16 @@ export class ItsLearningSyncEventHandler {
             (target: PersonSyncTarget): target is DeleteSyncTarget => target.action === 'delete',
         );
 
+        signal?.throwIfAborted();
         const persistedUpserts: UpsertSyncTarget[] = await this.createOrUpdatePersonsMass(upserts, eventId);
         for (const target of persistedUpserts) {
+            signal?.throwIfAborted();
             // eslint-disable-next-line no-await-in-loop
             await this.setMembershipsForPerson(target, eventId);
             keepAlive();
         }
 
+        signal?.throwIfAborted();
         await this.deletePersonsMass(deletions, eventId);
     }
 

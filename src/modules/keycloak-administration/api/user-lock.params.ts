@@ -1,12 +1,12 @@
 import { ApiProperty } from '@nestjs/swagger';
-import { PersonLockOccasion } from '../../person/domain/person.enums.js';
+import { PersonLockOccasion, PersonLockOccasionTypName } from '../../person/domain/person.enums.js';
 
 export class UserLockParams {
-    @ApiProperty({ nullable: true })
-    public readonly personId?: string;
+    @ApiProperty()
+    public readonly personId!: string;
 
-    @ApiProperty({ nullable: true })
-    public readonly locked_by?: string;
+    @ApiProperty()
+    public readonly locked_by!: string;
 
     @ApiProperty({ nullable: true })
     public readonly created_at?: string;
@@ -14,6 +14,6 @@ export class UserLockParams {
     @ApiProperty({ nullable: true })
     public readonly locked_until?: string;
 
-    @ApiProperty({ nullable: true })
-    public readonly lock_occasion?: PersonLockOccasion;
+    @ApiProperty({ enum: PersonLockOccasion, enumName: PersonLockOccasionTypName })
+    public readonly lock_occasion!: PersonLockOccasion;
 }

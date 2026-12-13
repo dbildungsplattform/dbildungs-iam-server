@@ -7,7 +7,7 @@ import { ClassLogger } from '../../../../core/logging/class-logger.js';
 import { EntityNotFoundError } from '../../../../shared/error/entity-not-found.error.js';
 import { type IPersonPermissions } from '../../../../shared/permissions/person-permissions.interface.js';
 import { type PersonPermissions } from '../../../authentication/domain/person-permissions.js';
-import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
+import { EmailResolverService } from '../../../email-resolver/domain/email-resolver.service.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
@@ -505,12 +505,10 @@ describe('PersonInfoController', () => {
             it('should return person info for Schueler with gruppen', async () => {
                 const klasse1: Organisation<true> = DoFactory.createOrganisation(true, {
                     administriertVon: orga?.id,
-                    zugehoerigZu: orga?.id,
                     typ: OrganisationsTyp.KLASSE,
                 });
                 const klasse2: Organisation<true> = DoFactory.createOrganisation(true, {
                     administriertVon: orga?.id,
-                    zugehoerigZu: orga?.id,
                     typ: OrganisationsTyp.KLASSE,
                     name: undefined,
                 });
@@ -769,12 +767,10 @@ describe('PersonInfoController', () => {
             it('should return person info for Schueler with gruppen', async () => {
                 const klasse1: Organisation<true> = DoFactory.createOrganisation(true, {
                     administriertVon: orga?.id,
-                    zugehoerigZu: orga?.id,
                     typ: OrganisationsTyp.KLASSE,
                 });
                 const klasse2: Organisation<true> = DoFactory.createOrganisation(true, {
                     administriertVon: orga?.id,
-                    zugehoerigZu: orga?.id,
                     typ: OrganisationsTyp.KLASSE,
                     name: undefined,
                 });
