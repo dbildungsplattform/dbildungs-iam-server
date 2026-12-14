@@ -224,6 +224,9 @@ backend:
     - mountPath: /tls
       name: dbildungs-iam-kafka-tls
       readOnly: true
+    - mountPath: /run/secrets/dbildungs-iam-server
+      name: secret-volume
+      readOnly: true
   env:
     renameWaitingTimeInSeconds: 3
     stepUpTimeoutInSeconds: 900

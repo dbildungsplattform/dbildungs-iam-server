@@ -103,9 +103,6 @@ spec:
             - configMapRef:
                 name: {{ template "common.names.name" . }}
           volumeMounts:
-            - name: secret-volume
-              mountPath: /run/secrets/dbildungs-iam-server
-              readOnly: true
             {{- with .Values.backend.volumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
