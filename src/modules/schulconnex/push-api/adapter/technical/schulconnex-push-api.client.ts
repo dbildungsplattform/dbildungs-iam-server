@@ -208,7 +208,7 @@ export class SchulconnexPushApiClient {
         }
 
         const accessToken: unknown = result.value?.access_token;
-        if (typeof accessToken !== 'string' || !/^[A-Za-z0-9._~+/-]+=*$/.test(accessToken)) {
+        if (typeof accessToken !== 'string' || accessToken.length === 0) {
             return Err(new SchulconnexPushError('OIDC token response did not contain a valid access token'));
         }
 
