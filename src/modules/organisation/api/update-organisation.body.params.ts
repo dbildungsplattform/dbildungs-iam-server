@@ -1,6 +1,20 @@
-/* v8 ignore file @preserv */
-// apparently v8 does not cover empty classes like this one, even though they are used in tests, so we have to ignore this file for coverage purposes.
-// is this class necessary or should we remove it? There are more like this.
-import { CommonCreateUpdateOrganisationBodyParams } from './common-create-update.body.params.js';
+import { ApiPropertyOptional } from '@nestjs/swagger';
+import { IsInt, IsNotEmpty, IsString, ValidateIf } from 'class-validator';
 
-export class UpdateOrganisationBodyParams extends CommonCreateUpdateOrganisationBodyParams {}
+export class UpdateOrganisationBodyParams {
+    @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+    @IsString()
+    @IsNotEmpty()
+    @ApiPropertyOptional()
+    public readonly name?: string;
+
+    @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+    @IsString()
+    @ApiPropertyOptional({ description: 'School email address; send an empty string to clear it.' })
+    public readonly emailAdress?: string;
+
+    @ValidateIf((_object: unknown, value: unknown) => value !== undefined)
+    @IsInt()
+    @ApiPropertyOptional({ description: 'The expected version of the organisation.' })
+    public readonly version?: number;
+}
