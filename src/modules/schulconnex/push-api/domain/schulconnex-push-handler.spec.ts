@@ -22,8 +22,8 @@ import { type PersonenkontextEventKontextData } from '../../../../shared/events/
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { type PersonenkontextID, type PersonID, type RolleID } from '../../../../shared/types/index.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
+import { EmailResolverService } from '../../../email-resolver/domain/email-resolver.service.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
-import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
 import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
@@ -334,7 +334,6 @@ describe('SchulconnexPushHandler', () => {
 
             expectErrResult(result);
             expect(result.error).toEqual(new SchulconnexPushError(`Person ${person.id} not found`));
-
             expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
         });
 
