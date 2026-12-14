@@ -17,7 +17,6 @@ import { ConfigService } from '@nestjs/config';
 import {
     ApiBadRequestResponse,
     ApiBearerAuth,
-    ApiBody,
     ApiCreatedResponse,
     ApiForbiddenResponse,
     ApiInternalServerErrorResponse,
@@ -26,7 +25,6 @@ import {
     ApiOAuth2,
     ApiOkResponse,
     ApiOperation,
-    ApiParam,
     ApiTags,
     ApiUnauthorizedResponse,
 } from '@nestjs/swagger';
@@ -53,9 +51,7 @@ import { DbiamOrganisationError } from './dbiam-organisation.error.js';
 import { FindOrganisationQueryParams } from './find-organisation-query.param.js';
 import { FindOrganisationsbeziehungenQueryParams } from './find-organisationsbeziehungen-query.params.js';
 import { SearchOrganisationsForRelationshipsQueryParams } from './search-organisations-for-relationships-query.params.js';
-import { OrganisationByIdBodyParams } from './organisation-by-id.body.params.js';
 import { OrganisationByIdParams } from './organisation-by-id.params.js';
-import { OrganisationByNameBodyParams } from './organisation-by-name.body.params.js';
 import { OrganisationByNameQueryParams } from './organisation-by-name.query.js';
 import { OrganisationsByIdsBodyParams } from './organisations-by-ids.body.params.js';
 import { OrganisationExceptionFilter } from './organisation-exception-filter.js';
@@ -106,7 +102,6 @@ export class OrganisationController {
             params.name,
             params.typ,
             params.administriertVon,
-            params.zugehoerigZu,
             params.kennung,
             params.namensergaenzung,
             params.kuerzel,
@@ -127,7 +122,7 @@ export class OrganisationController {
         return new OrganisationResponse(result.value);
     }
 
-    @Put(':organisationId')
+    @Patch(':organisationId')
     @UseGuards(StepUpGuard)
     @ApiOkResponse({
         description: 'The organisation was successfully updated.',
@@ -146,13 +141,9 @@ export class OrganisationController {
         const result: Result<Organisation<true>, DomainError> = await this.organisationService.updateOrganisation(
             {
                 id: params.organisationId,
-                administriertVon: body.administriertVon,
-                zugehoerigZu: body.zugehoerigZu,
                 name: body.name,
-                namensergaenzung: body.namensergaenzung,
-                kuerzel: body.kuerzel,
-                traegerschaft: body.traegerschaft,
                 emailAdress: body.emailAdress,
+                version: body.version,
             },
             permissions,
         );
@@ -335,78 +326,6 @@ export class OrganisationController {
         });
     }
 
-    // This endpoint will be added again in the future, but for now it is not needed and needs to be rewritten anyways
-    // @Post(':organisationId/administriert')
-    // public addAdministrierteOrganisation(): void
-
-    @Get(':organisationId/zugehoerig')
-    @ApiOkResponsePaginated(OrganisationResponse, {
-        description: 'The organizations were successfully returned.',
-    })
-    @ApiUnauthorizedResponse({ description: 'Not authorized to get organizations.' })
-    @ApiForbiddenResponse({ description: 'Insufficient permissions to get organizations.' })
-    @ApiInternalServerErrorResponse({ description: 'Internal server error while getting all organizations.' })
-    public async getZugehoerigeOrganisationen(
-        @Param() params: OrganisationByIdParams,
-    ): Promise<PagedResponse<OrganisationResponse>> {
-        const parentOrg: Result<Organisation<true>, DomainError> = await this.organisationService.findOrganisationById(
-            params.organisationId,
-        );
-        if (!parentOrg.ok) {
-            throw parentOrg.error;
-        }
-
-        const result: Paged<Organisation<true>> = await this.organisationService.findAllZugehoerigZu(
-            params.organisationId,
-        );
-
-        const organisations: OrganisationResponse[] = result.items.map(
-            (item: Organisation<true>) => new OrganisationResponse(item),
-        );
-
-        const response: PagedResponse<OrganisationResponse> = new PagedResponse({
-            total: result.total,
-            offset: result.offset,
-            limit: result.limit,
-            items: organisations,
-            pageTotal: organisations.length,
-        });
-
-        return response;
-    }
-
-    @Post(':organisationId/zugehoerig')
-    @UseGuards(StepUpGuard)
-    @ApiParam({
-        name: 'organisationId',
-        description: 'The ID of the parent organisation to which another organisation will be added as a subordinate.',
-        type: String,
-    })
-    @ApiBody({
-        description: 'The ID of the child organisation that will be assigned to the parent organisation.',
-        type: OrganisationByIdBodyParams,
-    })
-    @ApiCreatedResponse({ description: 'The organisation was successfully updated.' })
-    @ApiBadRequestResponse({ description: 'The organisation could not be modified.', type: DbiamOrganisationError })
-    @ApiUnauthorizedResponse({ description: 'Not authorized to modify the organisation.' })
-    @ApiForbiddenResponse({ description: 'Not permitted to modify the organisation.' })
-    @ApiInternalServerErrorResponse({ description: 'Internal server error while modifying the organisation.' })
-    public async addZugehoerigeOrganisation(
-        @Param() params: OrganisationByIdParams,
-        @Body() body: OrganisationByIdBodyParams,
-        @Permissions() permissions: IPersonPermissions,
-    ): Promise<void> {
-        const res: Result<void, DomainError> = await this.organisationService.setZugehoerigZu(
-            params.organisationId,
-            body.organisationId,
-            permissions,
-        );
-
-        if (!res.ok) {
-            throw res.error;
-        }
-    }
-
     @Get(':organisationId/beziehungen')
     @ApiOperation({
         description: 'Get all relationships of an organisation',
@@ -480,44 +399,6 @@ export class OrganisationController {
             ...result.value,
             items: result.value.items.map((item: Organisation<true>) => new OrganisationResponse(item)),
         });
-    }
-
-    @Patch(':organisationId/name')
-    @UseGuards(StepUpGuard)
-    @ApiOkResponse({
-        description: 'The organizations were successfully updated.',
-        type: OrganisationResponseLegacy,
-    })
-    @ApiBadRequestResponse({ description: 'The organisation could not be modified.', type: DbiamOrganisationError })
-    @ApiUnauthorizedResponse({ description: 'Not authorized to modify the organisation.' })
-    @ApiForbiddenResponse({ description: 'Not permitted to modify the organisation.' })
-    @ApiInternalServerErrorResponse({ description: 'Internal server error while modifying the organisation.' })
-    public async updateOrganisationName(
-        @Param() params: OrganisationByIdParams,
-        @Body() body: OrganisationByNameBodyParams,
-        @Permissions() permissions: IPersonPermissions,
-    ): Promise<OrganisationResponse | DomainError> {
-        if (
-            !(await permissions.hasSystemrechtAtOrganisation(
-                params.organisationId,
-                RollenSystemRecht.KLASSEN_VERWALTEN,
-            ))
-        ) {
-            throw new MissingPermissionsError('Not authorized to manage this organisation');
-        }
-
-        const result: DomainError | Organisation<true> = await this.organisationRepository.updateOrganisationName(
-            params.organisationId,
-            body.name,
-            body.version,
-            permissions,
-        );
-
-        if (result instanceof DomainError) {
-            throw result;
-        }
-
-        return new OrganisationResponse(result);
     }
 
     @Put(':organisationId/enable-for-its-learning')
