@@ -43,7 +43,7 @@ import { SchultraegerNameEindeutigError } from '../specification/error/Schultrae
 import { TraegerUnterRootChildError } from '../specification/error/traeger-unter-root-child.error.js';
 import { KlassenNameAnSchuleEindeutigError } from '../specification/error/klassen-name-an-schule-eindeutig.error.js';
 import { ZyklusInOrganisationenError } from '../specification/error/zyklus-in-organisationen.error.js';
-import { OrganisationsTyp, Traegerschaft } from './organisation.enums.js';
+import { OrganisationsTyp } from './organisation.enums.js';
 import {
     type Organisationsbeziehungen,
     Organisation,
@@ -700,7 +700,6 @@ describe('OrganisationService', () => {
                 const updateData: UpdateOrganisationData = {
                     id: organisation.id,
                     name: 'Changed name',
-                    administriertVon: faker.string.uuid(),
                 };
                 return { organisation, originalOrganisation, updateData };
             }
@@ -751,7 +750,6 @@ describe('OrganisationService', () => {
                 const updateData: UpdateOrganisationData = {
                     id: organisation.id,
                     name: 'Changed name',
-                    administriertVon: faker.string.uuid(),
                 };
                 return { organisation, originalOrganisation, updateData };
             }
@@ -791,18 +789,14 @@ describe('OrganisationService', () => {
         describe('when updating organisation fields', () => {
             function setup(): { organisation: Organisation<true>; updateData: UpdateOrganisationData } {
                 const organisation: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SONSTIGE,
+                    typ: OrganisationsTyp.SCHULE,
                     kennung: 'stored-kennung',
                     updatedAt: new Date(0),
+                    emailAdress: 'stored@example.org',
                 });
                 const updateData: UpdateOrganisationData = {
                     id: organisation.id,
                     name: 'Updated name',
-                    administriertVon: faker.string.uuid(),
-                    namensergaenzung: 'Updated supplement',
-                    kuerzel: 'UPD',
-                    traegerschaft: Traegerschaft.SONSTIGE,
-                    emailAdress: undefined,
                 };
                 return { organisation, updateData };
             }
@@ -817,6 +811,7 @@ describe('OrganisationService', () => {
                 organisationRepositoryMock.exists.mockResolvedValueOnce(true);
                 organisationRepositoryMock.exists.mockResolvedValueOnce(true);
                 organisationRepositoryMock.save.mockResolvedValueOnce(organisation);
+                organisationRepositoryMock.findBy.mockResolvedValueOnce([[], 0]);
                 const beforeUpdate: number = Date.now();
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
@@ -829,7 +824,8 @@ describe('OrganisationService', () => {
                 expect(organisationRepositoryMock.save).toHaveBeenCalledExactlyOnceWith(organisation);
                 expect(organisation).toMatchObject({
                     ...updateData,
-                    typ: OrganisationsTyp.SONSTIGE,
+                    typ: OrganisationsTyp.SCHULE,
+                    emailAdress: 'stored@example.org',
                     kennung: 'stored-kennung',
                 });
                 expect(organisation.updatedAt.getTime()).toBeGreaterThanOrEqual(beforeUpdate);
@@ -853,8 +849,8 @@ describe('OrganisationService', () => {
                 });
                 const updateData: UpdateOrganisationData = {
                     id: klasse.id,
-                    name: '1a',
-                    administriertVon: schule.id,
+                    name: '2a',
+                    version: 7,
                 };
                 organisationRepositoryMock.findById.mockImplementation((id: string) =>
                     Promise.resolve(id === klasse.id ? klasse : schule),
@@ -866,8 +862,7 @@ describe('OrganisationService', () => {
 
             it('should update the Klasse when its Schule has a name', async () => {
                 const { klasse, updateData }: ReturnType<typeof setup> = setup('Schule');
-                organisationRepositoryMock.findChildOrgasForIds.mockResolvedValueOnce([]);
-                organisationRepositoryMock.save.mockResolvedValueOnce(klasse);
+                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(klasse);
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
                     updateData,
@@ -875,29 +870,31 @@ describe('OrganisationService', () => {
                 );
 
                 expect(result).toEqual({ ok: true, value: klasse });
+                expect(organisationRepositoryMock.updateOrganisationName).toHaveBeenCalledExactlyOnceWith(
+                    klasse.id,
+                    '2a',
+                    7,
+                    permissionsMock,
+                );
             });
 
-            it('should update the Klasse when its Schule has no name', async () => {
-                const { klasse, updateData }: ReturnType<typeof setup> = setup(undefined);
-                organisationRepositoryMock.findChildOrgasForIds.mockResolvedValueOnce([]);
-                organisationRepositoryMock.save.mockResolvedValueOnce(klasse);
+            it('should reject class names without letters or digits before renaming', async () => {
+                const { updateData }: ReturnType<typeof setup> = setup('Schule');
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
-                    updateData,
+                    { ...updateData, name: '---' },
                     permissionsMock,
                 );
 
-                expect(result).toEqual({ ok: true, value: klasse });
+                expect(result).toEqual({ ok: false, error: new KlasseWithoutNumberOrLetterError() });
+                expect(organisationRepositoryMock.updateOrganisationName).not.toHaveBeenCalled();
             });
 
             it('should return KlassenNameAnSchuleEindeutigError if another Klasse has the same name', async () => {
-                const { schule, updateData }: ReturnType<typeof setup> = setup('Schule');
-                const sibling: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.KLASSE,
-                    name: '1a',
-                    administriertVon: schule.id,
-                });
-                organisationRepositoryMock.findChildOrgasForIds.mockResolvedValue([sibling]);
+                const { updateData }: ReturnType<typeof setup> = setup('Schule');
+                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(
+                    new KlassenNameAnSchuleEindeutigError(updateData.id),
+                );
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
                     updateData,
@@ -908,6 +905,27 @@ describe('OrganisationService', () => {
                 expect(!result.ok && result.error).toBeInstanceOf(KlassenNameAnSchuleEindeutigError);
             });
         });
+
+        it.each([OrganisationsTyp.KLASSE, OrganisationsTyp.TRAEGER])(
+            'should reject a %s update without a name before persisting it',
+            async (typ: OrganisationsTyp) => {
+                const organisation: Organisation<true> = createOrganisation(true, { typ });
+                organisationRepositoryMock.findById.mockResolvedValueOnce(organisation);
+                permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
+
+                const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
+                    { id: organisation.id, version: organisation.version },
+                    permissionsMock,
+                );
+
+                expect(result).toEqual({
+                    ok: false,
+                    error: new EntityCouldNotBeUpdated('Organisation', organisation.id),
+                });
+                expect(organisationRepositoryMock.updateOrganisationName).not.toHaveBeenCalled();
+                expect(organisationRepositoryMock.save).not.toHaveBeenCalled();
+            },
+        );
 
         describe('when updating a Schule', () => {
             function setup(): {
@@ -923,8 +941,7 @@ describe('OrganisationService', () => {
                 const originalOrganisation: Organisation<true> = DoFactory.createOrganisation(true, organisation);
                 const updateData: UpdateOrganisationData = {
                     id: organisation.id,
-                    name: 'Updated organisation',
-                    administriertVon: faker.string.uuid(),
+                    emailAdress: 'school@example.org',
                 };
                 return { organisation, originalOrganisation, updateData };
             }
@@ -954,6 +971,8 @@ describe('OrganisationService', () => {
                 expect(organisation.typ).toBe(OrganisationsTyp.SCHULE);
                 expect(organisation.administriertVon).toBe(originalOrganisation.administriertVon);
                 expect(organisation.kennung).toBe(originalOrganisation.kennung);
+                expect(organisation.name).toBe(originalOrganisation.name);
+                expect(organisation.emailAdress).toBe('school@example.org');
                 expect(permissionsMock.hasOrgVerwaltenRechtAtOrga).toHaveBeenCalledExactlyOnceWith(
                     originalOrganisation.typ,
                     originalOrganisation.administriertVon,
@@ -961,14 +980,14 @@ describe('OrganisationService', () => {
             });
         });
 
-        describe('when updating Sonstige', () => {
+        describe('when renaming a Schultraeger', () => {
             function setup(): {
                 organisation: Organisation<true>;
                 originalOrganisation: Organisation<true>;
                 updateData: UpdateOrganisationData;
             } {
                 const organisation: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SONSTIGE,
+                    typ: OrganisationsTyp.TRAEGER,
                     administriertVon: faker.string.uuid(),
                     kennung: '1234567',
                 });
@@ -976,12 +995,11 @@ describe('OrganisationService', () => {
                 const updateData: UpdateOrganisationData = {
                     id: organisation.id,
                     name: 'Updated organisation',
-                    administriertVon: faker.string.uuid(),
                 };
                 return { organisation, originalOrganisation, updateData };
             }
 
-            it('should change parent reference', async () => {
+            it('should use the existing rename specifications', async () => {
                 const {
                     organisation,
                     originalOrganisation,
@@ -995,7 +1013,7 @@ describe('OrganisationService', () => {
                 permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValue(true);
                 organisationRepositoryMock.exists.mockResolvedValue(true);
                 organisationRepositoryMock.findBy.mockResolvedValueOnce([[], 0]);
-                organisationRepositoryMock.save.mockResolvedValueOnce(organisation);
+                organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(organisation);
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
                     updateData,
@@ -1003,8 +1021,12 @@ describe('OrganisationService', () => {
                 );
 
                 expect(result).toEqual({ ok: true, value: organisation });
-                expect(organisation.typ).toBe(OrganisationsTyp.SONSTIGE);
-                expect(organisation.administriertVon).toBe(updateData.administriertVon);
+                expect(organisationRepositoryMock.updateOrganisationName).toHaveBeenCalledExactlyOnceWith(
+                    organisation.id,
+                    updateData.name,
+                    organisation.version,
+                    permissionsMock,
+                );
                 expect(permissionsMock.hasOrgVerwaltenRechtAtOrga).toHaveBeenCalledExactlyOnceWith(
                     originalOrganisation.typ,
                     originalOrganisation.administriertVon,
@@ -1035,28 +1057,26 @@ describe('OrganisationService', () => {
             });
         });
 
-        describe('when a descendant would administer the organisation', () => {
+        describe('when a descendant administers the stored organisation', () => {
             it('should reject the indirect administration cycle', async () => {
                 permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
-                const storedOrganisation: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SONSTIGE,
-                });
+                const id: string = faker.string.uuid();
                 const child: Organisation<true> = DoFactory.createOrganisation(true, {
                     typ: OrganisationsTyp.SONSTIGE,
-                    administriertVon: storedOrganisation.id,
+                    administriertVon: id,
                 });
                 const organisation: Organisation<true> = createOrganisation(true, {
-                    id: storedOrganisation.id,
+                    id,
                     typ: OrganisationsTyp.SONSTIGE,
                     administriertVon: child.id,
                 });
                 organisationRepositoryMock.findById
-                    .mockResolvedValueOnce(storedOrganisation)
+                    .mockResolvedValueOnce(organisation)
                     .mockResolvedValueOnce(child)
-                    .mockResolvedValueOnce(storedOrganisation);
+                    .mockResolvedValueOnce(organisation);
 
                 const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
-                    organisation,
+                    { id, name: 'Updated organisation' },
                     permissionsMock,
                 );
 
@@ -1202,28 +1222,16 @@ describe('OrganisationService', () => {
 
         it('should reject a Behoerde administered by itself', async () => {
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
-            const land: Organisation<true> = DoFactory.createOrganisation(true, { typ: OrganisationsTyp.LAND });
-            const storedBehoerde: Organisation<true> = DoFactory.createOrganisation(true, {
-                typ: OrganisationsTyp.BEHOERDE,
-                administriertVon: land.id,
-            });
+            const id: string = faker.string.uuid();
             const behoerde: Organisation<true> = createOrganisation(true, {
-                id: storedBehoerde.id,
+                id,
                 typ: OrganisationsTyp.BEHOERDE,
-                administriertVon: storedBehoerde.id,
+                administriertVon: id,
             });
-            const organisations: Map<string, Organisation<true>> = new Map([
-                [storedBehoerde.id, storedBehoerde],
-                [land.id, land],
-            ]);
-            organisationRepositoryMock.findById.mockImplementation((id: string) =>
-                Promise.resolve(organisations.get(id)),
-            );
-            organisationRepositoryMock.findBy.mockResolvedValueOnce([[], 0]);
-            organisationRepositoryMock.exists.mockResolvedValueOnce(true);
+            organisationRepositoryMock.findById.mockResolvedValueOnce(behoerde);
 
             const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
-                behoerde,
+                { id, name: 'Schulamt Nord' },
                 permissionsMock,
             );
 
@@ -1236,29 +1244,24 @@ describe('OrganisationService', () => {
 
         it('should reject a Behoerde administered by a descendant', async () => {
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
-            const land: Organisation<true> = DoFactory.createOrganisation(true, { typ: OrganisationsTyp.LAND });
-            const storedBehoerde: Organisation<true> = DoFactory.createOrganisation(true, {
-                typ: OrganisationsTyp.BEHOERDE,
-                administriertVon: land.id,
-            });
+            const id: string = faker.string.uuid();
             const child: Organisation<true> = DoFactory.createOrganisation(true, {
                 typ: OrganisationsTyp.BEHOERDE,
-                administriertVon: storedBehoerde.id,
+                administriertVon: id,
             });
             const descendant: Organisation<true> = DoFactory.createOrganisation(true, {
                 typ: OrganisationsTyp.BEHOERDE,
                 administriertVon: child.id,
             });
             const behoerde: Organisation<true> = createOrganisation(true, {
-                id: storedBehoerde.id,
+                id,
                 typ: OrganisationsTyp.BEHOERDE,
                 administriertVon: descendant.id,
             });
             const organisations: Map<string, Organisation<true>> = new Map([
-                [storedBehoerde.id, storedBehoerde],
+                [id, behoerde],
                 [child.id, child],
                 [descendant.id, descendant],
-                [land.id, land],
             ]);
             organisationRepositoryMock.findById.mockImplementation((id: string) =>
                 Promise.resolve(organisations.get(id)),
@@ -1267,7 +1270,7 @@ describe('OrganisationService', () => {
             organisationRepositoryMock.exists.mockResolvedValueOnce(true);
 
             const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
-                behoerde,
+                { id, name: 'Schulamt Nord' },
                 permissionsMock,
             );
 
@@ -1352,32 +1355,36 @@ describe('OrganisationService', () => {
             });
         });
 
-        it('should update a Klasse and log the update', async () => {
+        it('should rename a Klasse at its stored school', async () => {
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
             const schule: Organisation<true> = DoFactory.createOrganisation(true);
             const klasse: Organisation<true> = createOrganisation(true);
             schule.typ = OrganisationsTyp.SCHULE;
             klasse.typ = OrganisationsTyp.KLASSE;
             klasse.administriertVon = schule.id;
-            organisationRepositoryMock.findById.mockResolvedValueOnce(klasse);
-            organisationRepositoryMock.findById.mockResolvedValueOnce(schule);
-            organisationRepositoryMock.findById.mockResolvedValueOnce(schule);
-            organisationRepositoryMock.findById.mockResolvedValueOnce(schule);
-            organisationRepositoryMock.findById.mockResolvedValueOnce(schule);
-            organisationRepositoryMock.findChildOrgasForIds.mockResolvedValueOnce([]);
-            organisationRepositoryMock.save.mockResolvedValue(klasse);
-            organisationRepositoryMock.findById.mockResolvedValueOnce(schule);
-            organisationRepositoryMock.exists.mockResolvedValueOnce(true).mockResolvedValueOnce(true);
+            const stored: Map<string, Organisation<true>> = new Map([
+                [klasse.id, klasse],
+                [schule.id, schule],
+            ]);
+            organisationRepositoryMock.findById.mockImplementation((id: string) => Promise.resolve(stored.get(id)));
+            const renamed: Organisation<true> = createOrganisation(true, { ...klasse, name: '7b' });
+            organisationRepositoryMock.updateOrganisationName.mockResolvedValueOnce(renamed);
 
             const result: Result<Organisation<true>> = await organisationService.updateOrganisation(
-                klasse,
+                { id: klasse.id, name: renamed.name, version: klasse.version },
                 permissionsMock,
             );
 
             expect(result).toEqual<Result<Organisation<true>>>({
                 ok: true,
-                value: klasse,
+                value: renamed,
             });
+            expect(organisationRepositoryMock.updateOrganisationName).toHaveBeenCalledWith(
+                klasse.id,
+                renamed.name,
+                klasse.version,
+                permissionsMock,
+            );
         });
 
         it('should fail to update a Klasse and log the update attempt', async () => {
