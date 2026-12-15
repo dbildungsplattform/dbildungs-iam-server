@@ -13,6 +13,10 @@ import { KafkaEmailMicroserviceAddressChangedEvent } from '../../../../shared/ev
 import { KafkaLocksForPersonChangedEvent } from '../../../../shared/events/kafka-locks-for-person-changed.event.js';
 import { KafkaPersonRenamedEvent } from '../../../../shared/events/kafka-person-renamed-event.js';
 import { KafkaPersonenkontextUpdatedEvent } from '../../../../shared/events/kafka-personenkontext-updated.event.js';
+import { KafkaRollenerweiterungCreatedPersonkontextEvent } from '../../../../shared/events/kafka-rollenerweiterung-created-personkontext.event.js';
+import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../../shared/events/kafka-rollenerweiterung-deleted-personkontext.event.js';
+import { RollenerweiterungCreatedPersonkontextEvent } from '../../../../shared/events/rollenerweiterung-created-personkontext.event.js';
+import { RollenerweiterungDeletedPersonkontextEvent } from '../../../../shared/events/rollenerweiterung-deleted-personkontext.event.js';
 import { LocksForPersonChangedEvent } from '../../../../shared/events/locks-for-person-changed.event.js';
 import { PersonRenamedEvent } from '../../../../shared/events/person-renamed-event.js';
 import { PersonenkontextEventKontextData } from '../../../../shared/events/personenkontext-event.types.js';
@@ -48,6 +52,10 @@ type EmailSource =
       };
 
 export type KeepAliveFn = () => void;
+
+type RollenerweiterungPersonkontextEvent =
+    | RollenerweiterungCreatedPersonkontextEvent
+    | RollenerweiterungDeletedPersonkontextEvent;
 
 @Injectable()
 export class SchulconnexPushHandler {
@@ -146,6 +154,186 @@ export class SchulconnexPushHandler {
                 type: 'resolver',
             },
             keepAlive,
+        );
+    }
+
+    @KafkaEventHandler(KafkaRollenerweiterungCreatedPersonkontextEvent)
+    @EventHandler(RollenerweiterungCreatedPersonkontextEvent)
+    @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
+    public async handleRollenerweiterungCreatedPersonkontextEvent(
+        event: RollenerweiterungCreatedPersonkontextEvent,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const logPrefix: string = `[EventID: ${event.eventID}] Schulconnex push for person ${event.personId}`;
+
+        this.logger.info(`${logPrefix}: Received RollenerweiterungCreatedPersonkontextEvent`);
+
+        return this.runExclusiveForPerson(event.personId, () =>
+            this.pushRollenerweiterungToRegistries(event, logPrefix, (registry: SchulconnexPushRegistry<true>) =>
+                this.pushRollenerweiterungCreated(event, registry, keepAlive),
+            ),
+        );
+    }
+
+    @KafkaEventHandler(KafkaRollenerweiterungDeletedPersonkontextEvent)
+    @EventHandler(RollenerweiterungDeletedPersonkontextEvent)
+    @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
+    public async handleRollenerweiterungDeletedPersonkontextEvent(
+        event: RollenerweiterungDeletedPersonkontextEvent,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const logPrefix: string = `[EventID: ${event.eventID}] Schulconnex push for person ${event.personId}`;
+
+        this.logger.info(`${logPrefix}: Received RollenerweiterungDeletedPersonkontextEvent`);
+
+        return this.runExclusiveForPerson(event.personId, () =>
+            this.pushRollenerweiterungToRegistries(event, logPrefix, (registry: SchulconnexPushRegistry<true>) =>
+                this.pushRollenerweiterungDeleted(event, registry, keepAlive),
+            ),
+        );
+    }
+
+    private async pushRollenerweiterungToRegistries(
+        event: RollenerweiterungPersonkontextEvent,
+        logPrefix: string,
+        push: (registry: SchulconnexPushRegistry<true>) => Promise<Result<void, DomainError>>,
+    ): Promise<Result<void, DomainError>> {
+        const registries: SchulconnexPushRegistry<true>[] = (await this.registryRepo.findAll()).filter(
+            (registry: SchulconnexPushRegistry<true>) => registry.serviceProviderId === event.serviceProviderId,
+        );
+
+        const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
+            registries.map(push),
+        );
+
+        const failures: unknown[] = this.collectAndLogFailures(results, registries, logPrefix);
+
+        return failures.length > 0 ? Err(new SchulconnexPushError(`${logPrefix} failed`, failures)) : Ok();
+    }
+
+    /**
+     * The Rollenerweiterung is already persisted, so all currently authorized kontexte include the extended ones.
+     * Kontexte whose rolle grants the service provider directly were already pushed before.
+     */
+    private async pushRollenerweiterungCreated(
+        event: RollenerweiterungCreatedPersonkontextEvent,
+        registry: SchulconnexPushRegistry<true>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const authorizedKontexte: KontextWithOrgaAndRolle[] =
+            await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                event.personId,
+                registry.serviceProviderId,
+            );
+
+        const newKontexte: KontextWithOrgaAndRolle[] = authorizedKontexte.filter(
+            (kontext: KontextWithOrgaAndRolle) =>
+                this.matchesRollenerweiterung(kontext, event) &&
+                !kontext.rolle.serviceProviderIds.includes(registry.serviceProviderId),
+        );
+
+        if (newKontexte.length === 0) {
+            return Ok();
+        }
+
+        const hadAccess: boolean = authorizedKontexte.length > newKontexte.length;
+
+        const [person, userLocks, email]: [Option<Person<true>>, UserLock[], Option<PersonEmailResponse>] =
+            await Promise.all([
+                this.personRepo.findById(event.personId),
+                this.userLockRepo.findByPersonId(event.personId),
+                this.emailResolverService.findEmailBySpshPerson(event.personId),
+            ]);
+
+        if (!person) {
+            return Err(new SchulconnexPushError(`Person ${event.personId} not found`));
+        }
+
+        if (!hadAccess) {
+            const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, person);
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        for (const kontext of newKontexte) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
+                registry,
+                kontext,
+                userLocks,
+                email,
+            );
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        return Ok();
+    }
+
+    /**
+     * The Rollenerweiterung is already deleted, so all still authorized kontexte are the remaining access.
+     */
+    private async pushRollenerweiterungDeleted(
+        event: RollenerweiterungDeletedPersonkontextEvent,
+        registry: SchulconnexPushRegistry<true>,
+        keepAlive?: KeepAliveFn,
+    ): Promise<Result<void, DomainError>> {
+        const [remainingKontexte, allKontexte]: [KontextWithOrgaAndRolle[], KontextWithOrgaAndRolle[]] =
+            await Promise.all([
+                this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                    event.personId,
+                    registry.serviceProviderId,
+                ),
+                this.personenkontextRepo.findByPersonWithOrgaAndRolle(event.personId),
+            ]);
+
+        const remainingIds: Set<PersonenkontextID> = new Set(
+            remainingKontexte.map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
+        );
+
+        const removedKontexte: KontextWithOrgaAndRolle[] = allKontexte.filter(
+            (kontext: KontextWithOrgaAndRolle) =>
+                this.matchesRollenerweiterung(kontext, event) && !remainingIds.has(kontext.personenkontext.id),
+        );
+
+        if (removedKontexte.length === 0) {
+            return Ok();
+        }
+
+        for (const kontext of removedKontexte) {
+            // eslint-disable-next-line no-await-in-loop
+            const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
+                registry,
+                event.personId,
+                kontext.personenkontext.id,
+            );
+            keepAlive?.();
+            if (!result.ok) {
+                return result;
+            }
+        }
+
+        if (remainingKontexte.length === 0) {
+            const result: Result<void, DomainError> = await this.adapter.deletePerson(registry, event.personId);
+            keepAlive?.();
+            return result;
+        }
+
+        return Ok();
+    }
+
+    private matchesRollenerweiterung(
+        kontext: KontextWithOrgaAndRolle,
+        event: RollenerweiterungPersonkontextEvent,
+    ): boolean {
+        return (
+            kontext.organisation.typ !== OrganisationsTyp.KLASSE &&
+            kontext.personenkontext.organisationId === event.organisationId &&
+            kontext.personenkontext.rolleId === event.rolleId
         );
     }
 

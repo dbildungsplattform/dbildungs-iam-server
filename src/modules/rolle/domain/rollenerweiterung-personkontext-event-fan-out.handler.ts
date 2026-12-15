@@ -1,0 +1,133 @@
+/* eslint-disable no-await-in-loop */
+import { EntityManager } from '@mikro-orm/core';
+import { EnsureRequestContext } from '@mikro-orm/decorators/legacy';
+import { Injectable } from '@nestjs/common';
+
+import { EventHandler } from '../../../core/eventbus/decorators/event-handler.decorator.js';
+import { KafkaEventHandler } from '../../../core/eventbus/decorators/kafka-event-handler.decorator.js';
+import {
+    EventRoutingLegacyKafkaService,
+    LegacyKafkaEventPair,
+} from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
+import { ClassLogger } from '../../../core/logging/class-logger.js';
+import { KafkaRollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-created-personkontext.event.js';
+import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka-rollenerweiterung-created.event.js';
+import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted-personkontext.event.js';
+import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
+import { RollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-created-personkontext.event.js';
+import { RollenerweiterungCreatedEvent } from '../../../shared/events/rollenerweiterung-created.event.js';
+import { RollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-deleted-personkontext.event.js';
+import { RollenerweiterungDeletedEvent } from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import { PersonID } from '../../../shared/types/aggregate-ids.types.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+
+export const ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: number = 1000;
+
+type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
+
+/**
+ * Derives one person-specific event per person holding the rolle at the organisation (incl. its classes),
+ * so consumers like the Schulconnex push can process every person separately.
+ */
+@Injectable()
+export class RollenerweiterungPersonkontextEventFanOutHandler {
+    public constructor(
+        private readonly logger: ClassLogger,
+        private readonly personenkontextRepo: DBiamPersonenkontextRepo,
+        private readonly eventService: EventRoutingLegacyKafkaService,
+        private readonly em: EntityManager,
+    ) {}
+
+    @KafkaEventHandler(KafkaRollenerweiterungCreatedEvent)
+    @EventHandler(RollenerweiterungCreatedEvent)
+    @EnsureRequestContext((handler: RollenerweiterungPersonkontextEventFanOutHandler) => handler.em)
+    public async handleRollenerweiterungCreatedEvent(
+        event: RollenerweiterungCreatedEvent,
+        keepAlive?: () => void,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        await this.fanOut(
+            event,
+            (personId: PersonID) => ({
+                legacyEvent: new RollenerweiterungCreatedPersonkontextEvent(
+                    personId,
+                    event.organisationId,
+                    event.rolleId,
+                    event.serviceProviderId,
+                ),
+                kafkaEvent: new KafkaRollenerweiterungCreatedPersonkontextEvent(
+                    personId,
+                    event.organisationId,
+                    event.rolleId,
+                    event.serviceProviderId,
+                ),
+            }),
+            keepAlive,
+            signal,
+        );
+    }
+
+    @KafkaEventHandler(KafkaRollenerweiterungDeletedEvent)
+    @EventHandler(RollenerweiterungDeletedEvent)
+    @EnsureRequestContext((handler: RollenerweiterungPersonkontextEventFanOutHandler) => handler.em)
+    public async handleRollenerweiterungDeletedEvent(
+        event: RollenerweiterungDeletedEvent,
+        keepAlive?: () => void,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        await this.fanOut(
+            event,
+            (personId: PersonID) => ({
+                legacyEvent: new RollenerweiterungDeletedPersonkontextEvent(
+                    personId,
+                    event.organisationId,
+                    event.rolleId,
+                    event.serviceProviderId,
+                ),
+                kafkaEvent: new KafkaRollenerweiterungDeletedPersonkontextEvent(
+                    personId,
+                    event.organisationId,
+                    event.rolleId,
+                    event.serviceProviderId,
+                ),
+            }),
+            keepAlive,
+            signal,
+        );
+    }
+
+    private async fanOut(
+        event: RollenerweiterungEvent,
+        createEventPair: (personId: PersonID) => LegacyKafkaEventPair,
+        keepAlive?: () => void,
+        signal?: AbortSignal,
+    ): Promise<void> {
+        const logPrefix: string = `[EventID: ${event.eventID}]`;
+        this.logger.info(
+            `${logPrefix} Received ${event.constructor.name}, orga ${event.organisationId}, rolle ${event.rolleId}, sp ${event.serviceProviderId}`,
+        );
+
+        let publishedCount: number = 0;
+        let afterPersonId: PersonID | undefined;
+        let personIds: PersonID[];
+
+        do {
+            signal?.throwIfAborted();
+
+            personIds = await this.personenkontextRepo.findPersonIdsWithRolleInOrganisationSubtree(
+                event.organisationId,
+                event.rolleId,
+                ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,
+                afterPersonId,
+            );
+
+            this.eventService.publishMultiple(personIds.map(createEventPair));
+            publishedCount += personIds.length;
+            keepAlive?.();
+
+            afterPersonId = personIds.at(-1);
+        } while (personIds.length >= ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE);
+
+        this.logger.info(`${logPrefix} Published person events for ${publishedCount} persons`);
+    }
+}
