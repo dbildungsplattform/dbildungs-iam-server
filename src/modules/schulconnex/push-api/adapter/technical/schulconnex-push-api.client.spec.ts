@@ -310,7 +310,10 @@ describe('SchulconnexPushApiClient', () => {
                 const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
                 expectPushError(result);
-                expect(result).toHaveProperty('error.message', 'OIDC token response did not contain a valid access token');
+                expect(result).toHaveProperty(
+                    'error.message',
+                    'OIDC token response did not contain a valid access token',
+                );
                 expect(requestSpy).toHaveBeenCalledTimes(1);
             },
         );
