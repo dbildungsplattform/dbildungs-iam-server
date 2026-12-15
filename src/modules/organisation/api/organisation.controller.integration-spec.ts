@@ -190,7 +190,6 @@ describe('Organisation API', () => {
                     name: 'Organisation with forbidden kennung',
                     kennung: '1234567',
                     administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
                 });
 
             expect(response.status).toBe(400);
@@ -216,7 +215,6 @@ describe('Organisation API', () => {
                     name: 'School with kennung',
                     kennung: '1234567',
                     administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
                 });
 
             expect(response.status).toBe(201);
@@ -238,7 +236,6 @@ describe('Organisation API', () => {
                     typ: OrganisationsTyp.SONSTIGE,
                     name: 'Organisation without kennung',
                     administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
                 });
 
             expect(response.status).toBe(201);
@@ -249,8 +246,8 @@ describe('Organisation API', () => {
         });
     });
 
-    describe('/PUT organisation kennung', () => {
-        it('should preserve the stored school kennung when another kennung is submitted', async () => {
+    describe('/PATCH organisation kennung', () => {
+        it('should preserve the stored school kennung when renaming the school', async () => {
             const parent: Organisation<true> = await organisationRepo.save(
                 DoFactory.createOrganisation(false, { typ: OrganisationsTyp.LAND, kennung: undefined }),
             );
@@ -259,20 +256,13 @@ describe('Organisation API', () => {
                     typ: OrganisationsTyp.SCHULE,
                     kennung: '1234567',
                     administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
                 }),
             );
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
 
             const response: Response = await request(app.getHttpServer() as App)
-                .put(`/organisationen/${organisation.id}`)
-                .send({
-                    typ: OrganisationsTyp.SCHULE,
-                    name: 'Updated school',
-                    kennung: '7654321',
-                    administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
-                });
+                .patch(`/organisationen/${organisation.id}`)
+                .send({ name: 'Updated school' });
 
             expect(response.status).toBe(200);
             const storedOrganisation: OrganisationEntity = await em
@@ -282,7 +272,7 @@ describe('Organisation API', () => {
             expect(storedOrganisation.kennung).toBe('1234567');
         });
 
-        it('should leave a non-school kennung unset when a kennung is submitted', async () => {
+        it('should leave a non-school kennung unset when renaming the organisation', async () => {
             const parent: Organisation<true> = await organisationRepo.save(
                 DoFactory.createOrganisation(false, { typ: OrganisationsTyp.LAND, kennung: undefined }),
             );
@@ -291,20 +281,13 @@ describe('Organisation API', () => {
                     typ: OrganisationsTyp.SONSTIGE,
                     kennung: undefined,
                     administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
                 }),
             );
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockResolvedValueOnce(true);
 
             const response: Response = await request(app.getHttpServer() as App)
-                .put(`/organisationen/${organisation.id}`)
-                .send({
-                    typ: OrganisationsTyp.SONSTIGE,
-                    name: 'Updated organisation',
-                    kennung: '7654321',
-                    administriertVon: parent.id,
-                    zugehoerigZu: parent.id,
-                });
+                .patch(`/organisationen/${organisation.id}`)
+                .send({ name: 'Updated organisation' });
 
             expect(response.status).toBe(200);
             const storedOrganisation: OrganisationEntity = await em
@@ -315,12 +298,11 @@ describe('Organisation API', () => {
         });
     });
 
-    describe('/PUT organisation authorization', () => {
+    describe('/PATCH organisation authorization', () => {
         const setup = async (
             type: OrganisationsTyp,
         ): Promise<{
             originalSchool: Organisation<true>;
-            authorizedSchool: Organisation<true>;
             organisation: Organisation<true>;
         }> => {
             const originalSchool: Organisation<true> = await organisationRepo.save(
@@ -333,7 +315,6 @@ describe('Organisation API', () => {
                 DoFactory.createOrganisation(false, {
                     typ: type,
                     administriertVon: originalSchool.id,
-                    zugehoerigZu: originalSchool.id,
                 }),
             );
             permissionsMock.hasOrgVerwaltenRechtAtOrga.mockImplementation(
@@ -342,28 +323,21 @@ describe('Organisation API', () => {
                         requestedTyp === OrganisationsTyp.KLASSE && administriertVon === authorizedSchool.id,
                     ),
             );
-            return { originalSchool, authorizedSchool, organisation };
+            return { originalSchool, organisation };
         };
 
         const assertUnauthorizedUpdate = async (type: OrganisationsTyp): Promise<void> => {
             const {
                 originalSchool,
-                authorizedSchool,
                 organisation,
             }: {
                 originalSchool: Organisation<true>;
-                authorizedSchool: Organisation<true>;
                 organisation: Organisation<true>;
             } = await setup(type);
 
             const response: Response = await request(app.getHttpServer() as App)
-                .put(`/organisationen/${organisation.id}`)
-                .send({
-                    typ: OrganisationsTyp.KLASSE,
-                    administriertVon: authorizedSchool.id,
-                    zugehoerigZu: authorizedSchool.id,
-                    name: '7a',
-                });
+                .patch(`/organisationen/${organisation.id}`)
+                .send({ name: '7a' });
 
             expect(response.status).toBe(404);
             expect(response.body).toEqual(
@@ -384,12 +358,11 @@ describe('Organisation API', () => {
                     typ: organisation.typ,
                     name: organisation.name,
                     administriertVon: originalSchool.id,
-                    zugehoerigZu: originalSchool.id,
                 }),
             );
         };
 
-        describe('when a school is submitted as a class to use class-management permissions', () => {
+        describe('when only class-management permissions are granted', () => {
             it('should check the stored school type and reject the update without changing the organisation', async () => {
                 await assertUnauthorizedUpdate(OrganisationsTyp.SCHULE);
 
@@ -397,7 +370,7 @@ describe('Organisation API', () => {
             });
         });
 
-        describe('when a class from another school is submitted with an authorized parent', () => {
+        describe('when class-management permissions are granted at a different school', () => {
             it('should check the stored parent and reject the update without changing the organisation', async () => {
                 await assertUnauthorizedUpdate(OrganisationsTyp.KLASSE);
 
