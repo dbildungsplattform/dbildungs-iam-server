@@ -478,6 +478,44 @@ describe('SchulconnexPushHandler', () => {
                 );
             });
 
+            it('should push a context which only grants access through a Rollenerweiterung', async () => {
+                const erweiterterKontext: PersonenkontextEventKontextData = createKontext('new-kontext', {
+                    serviceProviderIds: [registry.serviceProviderId],
+                });
+                const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdateEvent(person, [
+                    erweiterterKontext,
+                ]);
+                rolleRepoMock.findByIds.mockResolvedValueOnce(
+                    new Map([[rolle.id, DoFactory.createRolle(true, { id: rolle.id, serviceProviderIds: [] })]]),
+                );
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expect(result).toEqual(Ok());
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, person);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    pushKontext,
+                    userLocks,
+                    email,
+                );
+            });
+
+            it('should prefer the serviceProviderIds of the event over the rolle', async () => {
+                const kontextWithoutAccess: PersonenkontextEventKontextData = createKontext('new-kontext', {
+                    serviceProviderIds: ['other-service-provider'],
+                });
+                const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdateEvent(person, [
+                    kontextWithoutAccess,
+                ]);
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expect(result).toEqual(Ok());
+                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+            });
+
             it('should only push new contexts without recreating a person with existing access', async () => {
                 const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdateEvent(
                     person,
@@ -546,6 +584,29 @@ describe('SchulconnexPushHandler', () => {
                 expect(result).toEqual(Ok());
                 expect(adapterMock.deletePersonenkontext).toHaveBeenCalledTimes(2);
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+            });
+
+            it('should delete a context and the person when the removed context only had access through a Rollenerweiterung', async () => {
+                const erweiterterKontext: PersonenkontextEventKontextData = createKontext('removed-kontext', {
+                    serviceProviderIds: [registry.serviceProviderId],
+                });
+                const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdateEvent(
+                    person,
+                    [],
+                    [erweiterterKontext],
+                    [],
+                );
+                rolleRepoMock.findByIds.mockResolvedValueOnce(new Map());
+
+                const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
+
+                expect(result).toEqual(Ok());
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    person.id,
+                    erweiterterKontext.id,
+                );
+                expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, person.id);
             });
 
             it('should delete the person after deleting their last relevant context', async () => {

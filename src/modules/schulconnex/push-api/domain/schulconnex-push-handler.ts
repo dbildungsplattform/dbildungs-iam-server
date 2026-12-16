@@ -556,9 +556,12 @@ export class SchulconnexPushHandler {
         registry: SchulconnexPushRegistry<true>,
         rollen: Map<RolleID, Rolle<true>>,
     ): (pk: PersonenkontextEventKontextData) => boolean {
+        // Fallback to the direct rolle assignment for events created before serviceProviderIds existed
         return (pk: PersonenkontextEventKontextData): boolean =>
             pk.orgaTyp !== OrganisationsTyp.KLASSE &&
-            rollen.get(pk.rolleId)?.serviceProviderIds.includes(registry.serviceProviderId) === true;
+            (pk.serviceProviderIds ?? rollen.get(pk.rolleId)?.serviceProviderIds)?.includes(
+                registry.serviceProviderId,
+            ) === true;
     }
 
     private async loadPushData(personId: PersonID): Promise<Result<PersonenInfoData, DomainError>> {

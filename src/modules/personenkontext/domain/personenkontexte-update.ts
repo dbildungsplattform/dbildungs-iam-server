@@ -13,7 +13,9 @@ import { type Person } from '../../person/domain/person.js';
 import { type PersonRepository } from '../../person/persistence/person.repository.js';
 import { type Rolle } from '../../rolle/domain/rolle.js';
 import { RollenSystemRecht } from '../../rolle/domain/systemrecht.js';
+import { type RollenerweiterungIds } from '../../rolle/repo/internal-rollenerweiterung.repo.js';
 import { type RolleRepo } from '../../rolle/repo/rolle.repo.js';
+import { type RollenerweiterungRepo } from '../../rolle/repo/rollenerweiterung.repo.js';
 import { type DbiamPersonenkontextBodyParams } from '../api/param/dbiam-personenkontext.body.params.js';
 import { type DBiamPersonenkontextRepo } from '../persistence/dbiam-personenkontext.repo.js';
 import { type DBiamPersonenkontextRepoInternal } from '../persistence/internal-dbiam-personenkontext.repo.js';
@@ -51,6 +53,7 @@ export class PersonenkontexteUpdate {
         private readonly permissions: IPersonPermissions,
         private readonly emailResolverService: EmailResolverService,
         private readonly roleOrganisationValidator: RoleOrganisationAssignmentValidator,
+        private readonly rollenerweiterungRepo: RollenerweiterungRepo,
         private readonly personalnummer?: string,
     ) {}
 
@@ -70,6 +73,7 @@ export class PersonenkontexteUpdate {
         permissions: IPersonPermissions,
         emailResolverService: EmailResolverService,
         roleOrganisationValidator: RoleOrganisationAssignmentValidator,
+        rollenerweiterungRepo: RollenerweiterungRepo,
         personalnummer?: string,
     ): PersonenkontexteUpdate {
         return new PersonenkontexteUpdate(
@@ -88,6 +92,7 @@ export class PersonenkontexteUpdate {
             permissions,
             emailResolverService,
             roleOrganisationValidator,
+            rollenerweiterungRepo,
             personalnummer,
         );
     }
@@ -497,14 +502,21 @@ export class PersonenkontexteUpdate {
         const existingOrgaIDs: OrganisationID[] = existingPKs.map((pk: Personenkontext<true>) => pk.organisationId);
         const orgaIDs: Set<OrganisationID> = new Set([...deletedOrgaIDs, ...createdOrgaIDs, ...existingOrgaIDs]);
 
-        const [person, orgas, rollen]: [
+        const [person, orgas, rollen, rollenerweiterungen]: [
             Option<Person<true>>,
             Map<OrganisationID, Organisation<true>>,
             Map<RolleID, Rolle<true>>,
+            RollenerweiterungIds[],
         ] = await Promise.all([
             this.personRepo.findById(this.personId),
             this.organisationRepo.findByIds([...orgaIDs]),
             this.rolleRepo.findByIds([...rollenIDs]),
+            this.rollenerweiterungRepo.findApplyingServiceProviderIdsByOrganisationAndRolle(
+                [...deletedPKs, ...createdPKs, ...existingPKs].map((pk: Personenkontext<true>) => ({
+                    organisationId: pk.organisationId,
+                    rolleId: pk.rolleId,
+                })),
+            ),
         ]);
 
         if (!person) {
@@ -529,8 +541,22 @@ export class PersonenkontexteUpdate {
         const email: string | undefined = await this.emailResolverService.getPrimaryActiveEmailForPerson(person);
 
         this.eventRoutingLegacyKafkaService.publish(
-            PersonenkontextUpdatedEvent.fromPersonenkontexte(person, created, deleted, existing, email),
-            KafkaPersonenkontextUpdatedEvent.fromPersonenkontexte(person, created, deleted, existing, email),
+            PersonenkontextUpdatedEvent.fromPersonenkontexte(
+                person,
+                created,
+                deleted,
+                existing,
+                email,
+                rollenerweiterungen,
+            ),
+            KafkaPersonenkontextUpdatedEvent.fromPersonenkontexte(
+                person,
+                created,
+                deleted,
+                existing,
+                email,
+                rollenerweiterungen,
+            ),
         );
     }
 }
