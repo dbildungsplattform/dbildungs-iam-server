@@ -133,10 +133,6 @@ describe('UserinfoController', () => {
         const keycloakClientId: string = faker.string.alphanumeric(10);
         const person: Person<true> = DoFactory.createPerson(true, { keycloakUserId: keycloakSub });
         const behoerde: Organisation<true> = DoFactory.createOrganisation(true, { typ: OrganisationsTyp.BEHOERDE });
-        const schule: Organisation<true> = DoFactory.createOrganisation(true, {
-            typ: OrganisationsTyp.SCHULE,
-            kennung: 'schule-kennung',
-        });
         const pkExternalData: ExternalPkData = {
             pkId: faker.string.uuid(),
             rolleId: faker.string.uuid(),
@@ -150,8 +146,7 @@ describe('UserinfoController', () => {
         personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
         dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([pkExternalData]);
         dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
-        organisationRepoMock.findChildOrgasForIds.mockResolvedValueOnce([behoerde, schule]);
-        organisationRepoMock.findSchulenMitSchulaufsichtVonBehoerden.mockResolvedValueOnce([]);
+        organisationRepoMock.findSchulKennungenVonBehoerden.mockResolvedValueOnce(['schule-kennung']);
         emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(Ok(undefined));
 
         const result: UserExternalDataUserinfoResponse = await sut.getUserinfo(

@@ -284,10 +284,6 @@ describe('UserExternaldataService', () => {
         });
 
         describe('when includeSchulenVonBehoerden is true', () => {
-            beforeEach(() => {
-                organisationRepositoryMock.findSchulenMitSchulaufsichtVonBehoerden.mockResolvedValue([]);
-            });
-
             const setupBehoerdenPermission = (): { person: Person<true>; behoerde: Organisation<true> } => {
                 const person: Person<true> = DoFactory.createPerson(true);
                 const behoerde: Organisation<true> = DoFactory.createOrganisation(true, {
@@ -306,27 +302,10 @@ describe('UserExternaldataService', () => {
                 return { person, behoerde };
             };
 
-            it('should return the kennungen of all schools in the Behörde hierarchy and exclude other organisation types', async () => {
+            it('should return school kennungen for the permitted Behörde', async () => {
                 const { person, behoerde }: { person: Person<true>; behoerde: Organisation<true> } =
                     setupBehoerdenPermission();
-                const schule: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SCHULE,
-                    kennung: '1111111',
-                });
-                const nestedSchule: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SCHULE,
-                    kennung: '2222222',
-                });
-                const traeger: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.TRAEGER,
-                    kennung: 'traeger-kennung',
-                });
-                organisationRepositoryMock.findChildOrgasForIds.mockResolvedValueOnce([
-                    behoerde,
-                    traeger,
-                    schule,
-                    nestedSchule,
-                ]);
+                organisationRepositoryMock.findSchulKennungenVonBehoerden.mockResolvedValueOnce(['1111111', '2222222']);
 
                 const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
                     person.keycloakUserId!,
@@ -335,43 +314,10 @@ describe('UserExternaldataService', () => {
                     true,
                 );
 
-                expect(organisationRepositoryMock.findChildOrgasForIds).toHaveBeenCalledWith([behoerde.id], true);
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).toHaveBeenCalledWith([behoerde.id]);
                 expect(result.ok).toBe(true);
                 if (result.ok) {
                     expect(result.value.schulenVonBehoerden).toEqual(['1111111', '2222222']);
-                }
-            });
-
-            it('should add schools assigned via SCHULAUFSICHT and return each kennung only once', async () => {
-                const { person, behoerde }: { person: Person<true>; behoerde: Organisation<true> } =
-                    setupBehoerdenPermission();
-                const schuleViaHierarchy: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SCHULE,
-                    kennung: '1111111',
-                });
-                const schuleViaSchulaufsicht: Organisation<true> = DoFactory.createOrganisation(true, {
-                    typ: OrganisationsTyp.SCHULE,
-                    kennung: '3333333',
-                });
-                organisationRepositoryMock.findChildOrgasForIds.mockResolvedValueOnce([schuleViaHierarchy]);
-                organisationRepositoryMock.findSchulenMitSchulaufsichtVonBehoerden.mockResolvedValueOnce([
-                    schuleViaSchulaufsicht,
-                    schuleViaHierarchy,
-                ]);
-
-                const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
-                    person.keycloakUserId!,
-                    keycloakClientId,
-                    false,
-                    true,
-                );
-
-                expect(organisationRepositoryMock.findSchulenMitSchulaufsichtVonBehoerden).toHaveBeenCalledWith([
-                    behoerde.id,
-                ]);
-                expect(result.ok).toBe(true);
-                if (result.ok) {
-                    expect(result.value.schulenVonBehoerden).toEqual(['1111111', '3333333']);
                 }
             });
 
@@ -385,7 +331,7 @@ describe('UserExternaldataService', () => {
                     false,
                 );
 
-                expect(organisationRepositoryMock.findChildOrgasForIds).not.toHaveBeenCalled();
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
                 expect(result.ok).toBe(true);
                 if (result.ok) {
                     expect(result.value.schulenVonBehoerden).toBeUndefined();
@@ -402,7 +348,7 @@ describe('UserExternaldataService', () => {
                     true,
                 );
 
-                expect(organisationRepositoryMock.findChildOrgasForIds).not.toHaveBeenCalled();
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
                 expect(result.ok).toBe(true);
                 if (result.ok) {
                     expect(result.value.schulenVonBehoerden).toEqual([]);
@@ -432,7 +378,7 @@ describe('UserExternaldataService', () => {
                     true,
                 );
 
-                expect(organisationRepositoryMock.findChildOrgasForIds).not.toHaveBeenCalled();
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
                 expect(result.ok).toBe(true);
                 if (result.ok) {
                     expect(result.value.schulenVonBehoerden).toEqual([]);

@@ -9,7 +9,6 @@ import { MultipleRollenartenError } from '../../../shared/error/multiple-rollena
 import { OrganisationID, PersonID, RolleID } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
 import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
-import { Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 import { Person } from '../../person/domain/person.js';
@@ -127,18 +126,7 @@ export class UserExternaldataService {
             return [];
         }
 
-        const childOrganisationen: Organisation<true>[] = await this.organisationRepository.findChildOrgasForIds(
-            behoerdenIds,
-            true,
-        );
-        const schulenMitSchulaufsicht: Organisation<true>[] =
-            await this.organisationRepository.findSchulenMitSchulaufsichtVonBehoerden(behoerdenIds);
-
-        return uniq(
-            [...childOrganisationen, ...schulenMitSchulaufsicht].flatMap((orga: Organisation<true>) =>
-                orga.typ === OrganisationsTyp.SCHULE && orga.kennung ? [orga.kennung] : [],
-            ),
-        );
+        return this.organisationRepository.findSchulKennungenVonBehoerden(behoerdenIds);
     }
 
     private async findPermittedPersonenkontexte(

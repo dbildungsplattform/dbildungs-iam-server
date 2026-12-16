@@ -269,42 +269,40 @@ export class OrganisationRepository {
         return rawResult.map(mapOrgaEntityToAggregate);
     }
 
-    /**
-     * Returns all Schulen that are assigned via SCHULAUFSICHT to one of the given Behoerden
-     * or to a Behoerde below them (recursive over administriert_von).
-     */
-    public async findSchulenMitSchulaufsichtVonBehoerden(
-        behoerdenIds: OrganisationID[],
-    ): Promise<Organisation<true>[]> {
+    public async findSchulKennungenVonBehoerden(behoerdenIds: OrganisationID[]): Promise<string[]> {
         if (behoerdenIds.length === 0) {
             return [];
         }
 
         const query: string = `
-            WITH RECURSIVE behoerden AS (SELECT id
-                                         FROM public.organisation
-                                         WHERE id IN (?)
-                                         UNION
-                                         SELECT o.id
-                                         FROM public.organisation o
-                                                  INNER JOIN behoerden b ON o.administriert_von = b.id)
-            SELECT DISTINCT s.*
-            FROM public.organisationsbeziehung ob
-                     INNER JOIN public.organisation s ON s.id = ob.quell_organisation_id
-            WHERE ob.typ = ?
-              AND ob.ziel_organisation_id IN (SELECT id FROM behoerden)
-              AND s.typ = ?;
+            WITH RECURSIVE hierarchie AS (
+                SELECT id FROM public.organisation WHERE id IN (?)
+                UNION
+                SELECT o.id
+                FROM public.organisation o
+                INNER JOIN hierarchie h ON o.administriert_von = h.id
+            )
+            SELECT DISTINCT s.kennung
+            FROM public.organisation s
+            WHERE s.typ = ?
+              AND s.kennung <> ''
+              AND s.id IN (
+                  SELECT id FROM hierarchie
+                  UNION ALL
+                  SELECT ob.quell_organisation_id
+                  FROM public.organisationsbeziehung ob
+                  INNER JOIN hierarchie h ON ob.ziel_organisation_id = h.id
+                  WHERE ob.typ = ?
+              );
         `;
 
-        const rawEntities: EntityDictionary<OrganisationEntity>[] = await this.em.execute(query, [
+        const rows: { kennung: string }[] = await this.em.execute(query, [
             behoerdenIds,
-            OrganisationsbeziehungsTyp.SCHULAUFSICHT,
             OrganisationsTyp.SCHULE,
+            OrganisationsbeziehungsTyp.SCHULAUFSICHT,
         ]);
 
-        return rawEntities
-            .map((data: EntityDictionary<OrganisationEntity>) => this.em.map(OrganisationEntity, data))
-            .map(mapOrgaEntityToAggregate);
+        return rows.map((row: { kennung: string }) => row.kennung);
     }
 
     public async findParentOrgasForIds(ids: OrganisationID[]): Promise<Organisation<true>[]> {
