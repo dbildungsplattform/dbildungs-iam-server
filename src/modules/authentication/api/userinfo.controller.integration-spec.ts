@@ -151,6 +151,7 @@ describe('UserinfoController', () => {
         dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([pkExternalData]);
         dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
         organisationRepoMock.findChildOrgasForIds.mockResolvedValueOnce([behoerde, schule]);
+        organisationRepoMock.findSchulenMitSchulaufsichtVonBehoerden.mockResolvedValueOnce([]);
         emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(Ok(undefined));
 
         const result: UserExternalDataUserinfoResponse = await sut.getUserinfo(

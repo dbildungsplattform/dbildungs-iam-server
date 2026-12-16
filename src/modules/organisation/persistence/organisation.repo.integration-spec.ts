@@ -623,6 +623,83 @@ describe('OrganisationRepository', () => {
         });
     });
 
+    describe('findSchulenMitSchulaufsichtVonBehoerden', () => {
+        async function createOrganisationEntity(typ: OrganisationsTyp, administriertVon?: string): Promise<string> {
+            const entity: OrganisationEntity = em.create(OrganisationEntity, {
+                id: faker.string.uuid(),
+                name: faker.lorem.word(),
+                typ,
+                administriertVon,
+                itslearningEnabled: false,
+            });
+            await em.persist(entity).flush();
+
+            return entity.id;
+        }
+
+        async function createOrganisationsbeziehung(
+            quellId: string,
+            zielId: string,
+            typ: OrganisationsbeziehungsTyp,
+        ): Promise<void> {
+            await em
+                .persist(
+                    em.create(OrganisationsbeziehungEntity, {
+                        quellOrganisationId: quellId,
+                        zielOrganisationId: zielId,
+                        typ,
+                    }),
+                )
+                .flush();
+        }
+
+        it('should return an empty array when no Behoerden are given', async () => {
+            const result: Organisation<true>[] = await sut.findSchulenMitSchulaufsichtVonBehoerden([]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return only Schulen with a SCHULAUFSICHT relation to the given Behoerde', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const andereBehoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE);
+            const andereSchuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE);
+            await createOrganisationsbeziehung(schuleId, behoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+            await createOrganisationsbeziehung(
+                andereSchuleId,
+                andereBehoerdeId,
+                OrganisationsbeziehungsTyp.SCHULAUFSICHT,
+            );
+
+            const result: Organisation<true>[] = await sut.findSchulenMitSchulaufsichtVonBehoerden([behoerdeId]);
+
+            expect(result.map((orga: Organisation<true>) => orga.id)).toEqual([schuleId]);
+        });
+
+        it('should include Schulen assigned to a Behoerde below the given Behoerde', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const unterBehoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE, behoerdeId);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE);
+            await createOrganisationsbeziehung(schuleId, unterBehoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+
+            const result: Organisation<true>[] = await sut.findSchulenMitSchulaufsichtVonBehoerden([behoerdeId]);
+
+            expect(result.map((orga: Organisation<true>) => orga.id)).toEqual([schuleId]);
+        });
+
+        it('should ignore other relation types and organisations that are not Schulen', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE);
+            const traegerId: string = await createOrganisationEntity(OrganisationsTyp.TRAEGER);
+            await createOrganisationsbeziehung(schuleId, behoerdeId, OrganisationsbeziehungsTyp.SCHULTRAEGER);
+            await createOrganisationsbeziehung(traegerId, behoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+
+            const result: Organisation<true>[] = await sut.findSchulenMitSchulaufsichtVonBehoerden([behoerdeId]);
+
+            expect(result).toEqual([]);
+        });
+    });
+
     describe('findUemLdapOuForOrganisation', () => {
         type CreateOrgaTreeResult = {
             root: Organisation<true, false>;

@@ -269,6 +269,44 @@ export class OrganisationRepository {
         return rawResult.map(mapOrgaEntityToAggregate);
     }
 
+    /**
+     * Returns all Schulen that are assigned via SCHULAUFSICHT to one of the given Behoerden
+     * or to a Behoerde below them (recursive over administriert_von).
+     */
+    public async findSchulenMitSchulaufsichtVonBehoerden(
+        behoerdenIds: OrganisationID[],
+    ): Promise<Organisation<true>[]> {
+        if (behoerdenIds.length === 0) {
+            return [];
+        }
+
+        const query: string = `
+            WITH RECURSIVE behoerden AS (SELECT id
+                                         FROM public.organisation
+                                         WHERE id IN (?)
+                                         UNION
+                                         SELECT o.id
+                                         FROM public.organisation o
+                                                  INNER JOIN behoerden b ON o.administriert_von = b.id)
+            SELECT DISTINCT s.*
+            FROM public.organisationsbeziehung ob
+                     INNER JOIN public.organisation s ON s.id = ob.quell_organisation_id
+            WHERE ob.typ = ?
+              AND ob.ziel_organisation_id IN (SELECT id FROM behoerden)
+              AND s.typ = ?;
+        `;
+
+        const rawEntities: EntityDictionary<OrganisationEntity>[] = await this.em.execute(query, [
+            behoerdenIds,
+            OrganisationsbeziehungsTyp.SCHULAUFSICHT,
+            OrganisationsTyp.SCHULE,
+        ]);
+
+        return rawEntities
+            .map((data: EntityDictionary<OrganisationEntity>) => this.em.map(OrganisationEntity, data))
+            .map(mapOrgaEntityToAggregate);
+    }
+
     public async findParentOrgasForIds(ids: OrganisationID[]): Promise<Organisation<true>[]> {
         let rawResult: OrganisationEntity[];
 

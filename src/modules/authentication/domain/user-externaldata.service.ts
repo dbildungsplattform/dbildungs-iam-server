@@ -131,9 +131,11 @@ export class UserExternaldataService {
             behoerdenIds,
             true,
         );
+        const schulenMitSchulaufsicht: Organisation<true>[] =
+            await this.organisationRepository.findSchulenMitSchulaufsichtVonBehoerden(behoerdenIds);
 
         return uniq(
-            childOrganisationen.flatMap((orga: Organisation<true>) =>
+            [...childOrganisationen, ...schulenMitSchulaufsicht].flatMap((orga: Organisation<true>) =>
                 orga.typ === OrganisationsTyp.SCHULE && orga.kennung ? [orga.kennung] : [],
             ),
         );
