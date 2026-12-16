@@ -33,10 +33,9 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# Make the request with JWT authorization
 wget --quiet \
      --method="$HTTP_METHOD" \
-     --header=$auth_header \
+     --header="$auth_header" \
      --header="Content-Type: application/json" \
      --output-document="$body_file" \
      --server-response \

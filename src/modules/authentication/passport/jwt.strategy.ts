@@ -9,6 +9,12 @@ import { PersonRepository } from '../../person/persistence/person.repository.js'
 import { Person } from '../../person/domain/person.js';
 import { KeycloakUserNotFoundError } from '../domain/keycloak-user-not-found.error.js';
 
+export type AuthenticatedUser = {
+    access_token: string;
+    sub?: string;
+    azp?: string;
+};
+
 export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
     public constructor(
         @Inject(OIDC_CLIENT) client: Client,
@@ -23,7 +29,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
         } satisfies StrategyOptionsWithRequest);
     }
 
-    public async validate(_request: Request, _jwtPayload: string): Promise<{ access_token: string }> {
+    public async validate(_request: Request, jwtPayload: JwtPayload): Promise<AuthenticatedUser> {
         const accessToken: string | null = ExtractJwt.fromAuthHeaderAsBearerToken()(_request);
 
         if (accessToken) {
@@ -38,6 +44,10 @@ export class JwtStrategy extends PassportStrategy(Strategy, 'jwt') {
             }
         }
 
-        return { access_token: accessToken || '' };
+        return {
+            access_token: accessToken || '',
+            sub: jwtPayload?.sub,
+            azp: typeof jwtPayload?.['azp'] === 'string' ? jwtPayload['azp'] : undefined,
+        };
     }
 }

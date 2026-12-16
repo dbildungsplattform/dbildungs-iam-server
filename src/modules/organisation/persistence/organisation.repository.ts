@@ -56,7 +56,6 @@ export function mapOrgaAggregateToData<WasPersisted extends boolean, Relationshi
     return {
         id: organisation.id,
         administriertVon: organisation.administriertVon,
-        zugehoerigZu: organisation.zugehoerigZu,
         kennung: organisation.kennung,
         name: organisation.name,
         namensergaenzung: organisation.namensergaenzung,
@@ -79,7 +78,6 @@ export function mapOrgaEntityToAggregate(entity: OrganisationEntity): Organisati
         entity.typ,
         undefined,
         entity.administriertVon,
-        entity.zugehoerigZu,
         entity.kennung,
         entity.namensergaenzung,
         entity.kuerzel,
@@ -116,7 +114,6 @@ export function mapOrgaEntityToAggregateWithRelationships(
         entity.typ,
         organisationsbeziehungen,
         entity.administriertVon,
-        entity.zugehoerigZu,
         entity.kennung,
         entity.namensergaenzung,
         entity.kuerzel,
@@ -137,7 +134,6 @@ export type OrganisationSearchOptions = {
     readonly excludeSchoolsWithSchultraegerRelationship?: boolean;
     readonly administriertVon?: string[];
     readonly organisationIds?: string[];
-    readonly zugehoerigZu?: string[];
     readonly offset?: number;
     readonly limit?: number;
     readonly sortField?: SortFieldOrganisation;
@@ -271,6 +267,42 @@ export class OrganisationRepository {
         }
 
         return rawResult.map(mapOrgaEntityToAggregate);
+    }
+
+    public async findSchulKennungenVonBehoerden(behoerdenIds: OrganisationID[]): Promise<string[]> {
+        if (behoerdenIds.length === 0) {
+            return [];
+        }
+
+        const query: string = `
+            WITH RECURSIVE hierarchie AS (
+                SELECT id FROM public.organisation WHERE id IN (?)
+                UNION
+                SELECT o.id
+                FROM public.organisation o
+                INNER JOIN hierarchie h ON o.administriert_von = h.id
+            )
+            SELECT DISTINCT s.kennung
+            FROM public.organisation s
+            WHERE s.typ = ?
+              AND s.kennung <> ''
+              AND s.id IN (
+                  SELECT id FROM hierarchie
+                  UNION ALL
+                  SELECT ob.quell_organisation_id
+                  FROM public.organisationsbeziehung ob
+                  INNER JOIN hierarchie h ON ob.ziel_organisation_id = h.id
+                  WHERE ob.typ = ?
+              );
+        `;
+
+        const rows: { kennung: string }[] = await this.em.execute(query, [
+            behoerdenIds,
+            OrganisationsTyp.SCHULE,
+            OrganisationsbeziehungsTyp.SCHULAUFSICHT,
+        ]);
+
+        return rows.map((row: { kennung: string }) => row.kennung);
     }
 
     public async findParentOrgasForIds(ids: OrganisationID[]): Promise<Organisation<true>[]> {
@@ -523,9 +555,6 @@ export class OrganisationRepository {
             } else {
                 andClauses.push({ administriertVon: { $in: searchOptions.administriertVon } });
             }
-        }
-        if (searchOptions.zugehoerigZu) {
-            andClauses.push({ zugehoerigZu: { $in: searchOptions.zugehoerigZu } });
         }
         if (searchOptions.searchString) {
             andClauses.push({

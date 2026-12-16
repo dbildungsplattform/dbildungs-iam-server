@@ -133,6 +133,23 @@ describe('SchulconnexPushApiClient', () => {
             expect(singleRequest().headers['authorization']).toBe('Bearer test-token');
         });
 
+        it('should forward an opaque access token unchanged', async () => {
+            requestSpy.mockReset().mockReturnValueOnce(
+                of({
+                    data: { access_token: 'token' },
+                    status: 200,
+                    statusText: 'OK',
+                    headers: {},
+                    config: { headers: new AxiosHeaders() },
+                }),
+            );
+
+            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+
+            expect(result.ok).toBe(true);
+            expect(singleRequest().headers['authorization']).toBe('Bearer token');
+        });
+
         it.each([
             ['', 'Missing OIDC configuration'],
             ['invalid-ref', 'Invalid OIDC client secret reference'],
@@ -277,23 +294,29 @@ describe('SchulconnexPushApiClient', () => {
             expect(requestSpy).toHaveBeenCalledTimes(1);
         });
 
-        it('should reject a malformed access token without sending the push request', async () => {
-            requestSpy.mockReset().mockReturnValue(
-                of({
-                    data: { access_token: 'invalid token' },
-                    status: 200,
-                    statusText: 'OK',
-                    headers: {},
-                    config: { headers: new AxiosHeaders() },
-                }),
-            );
+        it.each([undefined, 123, ''])(
+            'should reject access token %j without sending the push request',
+            async (token: unknown) => {
+                requestSpy.mockReset().mockReturnValue(
+                    of({
+                        data: { access_token: token },
+                        status: 200,
+                        statusText: 'OK',
+                        headers: {},
+                        config: { headers: new AxiosHeaders() },
+                    }),
+                );
 
-            const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
+                const result: Result<void, unknown> = await sut.deletePerson(registry, 'person-1');
 
-            expectPushError(result);
-            expect(result).toHaveProperty('error.message', 'OIDC token response did not contain a valid access token');
-            expect(requestSpy).toHaveBeenCalledTimes(1);
-        });
+                expectPushError(result);
+                expect(result).toHaveProperty(
+                    'error.message',
+                    'OIDC token response did not contain a valid access token',
+                );
+                expect(requestSpy).toHaveBeenCalledTimes(1);
+            },
+        );
 
         it('should return an error after all attempts if the target is unreachable', async () => {
             const unreachable: SchulconnexPushRegistry<true> = createRegistry('http://127.0.0.1:1');

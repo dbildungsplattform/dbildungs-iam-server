@@ -10,6 +10,7 @@ import { JsonConfig, loadConfigFiles, loadEmailAppConfigFiles } from './index.js
 describe('configloader', () => {
     describe('loadConfigFiles', () => {
         beforeEach(() => {
+            vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', undefined);
             for (const key of Object.keys(process.env)) {
                 if (key.startsWith('SCHULCONNEX_PUSH_OIDC_SECRET_')) {
                     vi.stubEnv(key, undefined);
@@ -195,7 +196,8 @@ describe('configloader', () => {
             });
 
             afterEach(() => {
-                vi.restoreAllMocks();
+                vi.clearAllMocks();
+                vi.unstubAllEnvs();
             });
 
             it('should return validated JsonConfig', () => {
@@ -224,6 +226,35 @@ describe('configloader', () => {
                 });
             });
 
+            it('should load only push OIDC keys from the shared secret using the full suffix as the reference', () => {
+                const secretsDir: string = '/run/secrets/dbildungs-iam-server';
+                vi.stubEnv('SCHULCONNEX_PUSH_OIDC_SECRETS_DIR', secretsDir);
+                const readdirSyncSpy: Mock = vi.spyOn(fs, 'readdirSync');
+                readdirSyncSpy.mockReturnValue([
+                    'db-password',
+                    'push_oidc_client_secrets_EXAMPLE_PROVIDER',
+                    'push_oidc_client_secrets_OTHER',
+                ]);
+                readFileSyncSpy
+                    .mockReturnValueOnce(JSON.stringify(secrets))
+                    .mockReturnValueOnce('shared-example')
+                    .mockReturnValueOnce('shared-other');
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(readFileSyncSpy).toHaveBeenCalledTimes(4);
+                expect(readFileSyncSpy).toHaveBeenCalledWith(
+                    `${secretsDir}/push_oidc_client_secrets_EXAMPLE_PROVIDER`,
+                    'utf8',
+                );
+                expect(readFileSyncSpy).toHaveBeenCalledWith(`${secretsDir}/push_oidc_client_secrets_OTHER`, 'utf8');
+                expect(validatedConfig.SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS).toEqual({
+                    EXAMPLE_PROVIDER: 'shared-example',
+                    LOCAL_PROVIDER: 'local-only',
+                    OTHER: 'shared-other',
+                });
+            });
+
             it.each([
                 ['a non-object', 'not-an-object'],
                 ['an invalid reference', { 'not-uppercase': 'invalid-key' }],
@@ -237,6 +268,75 @@ describe('configloader', () => {
                 expect(() => loadConfigFiles()).toThrow(
                     'property SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS has failed the following constraints: isOidcClientSecretMap',
                 );
+            });
+
+            it('should replace the complete Sentinel endpoint list with an environment override', () => {
+                const sentinelConfig: DeepPartial<JsonConfig> = {
+                    ...config,
+                    REDIS: {
+                        ...config.REDIS,
+                        SENTINEL_ENABLED: true,
+                        SENTINEL_MASTER_NAME: 'test-master',
+                        SENTINEL_USE_TLS: false,
+                        SENTINEL_NODES: [
+                            { HOST: 'old-sentinel-1.example', PORT: 26379 },
+                            { HOST: 'old-sentinel-2.example', PORT: 26379 },
+                        ],
+                    },
+                };
+                readFileSyncSpy
+                    .mockReset()
+                    .mockReturnValueOnce(JSON.stringify(sentinelConfig))
+                    .mockReturnValueOnce(JSON.stringify(secrets));
+                vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+                vi.stubEnv('REDIS_SENTINEL_NODES', '[{"HOST":"new-sentinel.example","PORT":26379}]');
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(validatedConfig.REDIS.SENTINEL_NODES).toEqual([{ HOST: 'new-sentinel.example', PORT: 26379 }]);
+            });
+
+            it('should preserve Sentinel endpoints when no environment override is provided', () => {
+                const sentinelConfig: DeepPartial<JsonConfig> = {
+                    ...config,
+                    REDIS: {
+                        ...config.REDIS,
+                        SENTINEL_ENABLED: true,
+                        SENTINEL_MASTER_NAME: 'test-master',
+                        SENTINEL_USE_TLS: false,
+                        SENTINEL_NODES: [{ HOST: 'sentinel.example', PORT: 26379 }],
+                    },
+                };
+                readFileSyncSpy
+                    .mockReset()
+                    .mockReturnValueOnce(JSON.stringify(sentinelConfig))
+                    .mockReturnValueOnce(JSON.stringify(secrets));
+                vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+
+                const validatedConfig: JsonConfig = loadConfigFiles();
+
+                expect(validatedConfig.REDIS.SENTINEL_NODES).toEqual([{ HOST: 'sentinel.example', PORT: 26379 }]);
+            });
+
+            it('should reject missing Sentinel TLS despite configured Redis data-node settings', () => {
+                const sentinelConfig: DeepPartial<JsonConfig> = {
+                    ...config,
+                    REDIS: {
+                        ...config.REDIS,
+                        SENTINEL_MASTER_NAME: 'test-master',
+                        SENTINEL_NODES: [{ HOST: 'sentinel.example', PORT: 26379 }],
+                        SENTINEL_USE_TLS: undefined,
+                    },
+                };
+                readFileSyncSpy
+                    .mockReset()
+                    .mockReturnValueOnce(JSON.stringify(sentinelConfig))
+                    .mockReturnValueOnce(JSON.stringify(secrets));
+                vi.spyOn(fs, 'existsSync').mockReturnValue(true);
+                vi.stubEnv('REDIS_SENTINEL_ENABLED', 'true');
+                vi.stubEnv('REDIS_SENTINEL_USE_TLS', undefined);
+
+                expect(() => loadConfigFiles()).toThrow('SENTINEL_USE_TLS');
             });
         });
 

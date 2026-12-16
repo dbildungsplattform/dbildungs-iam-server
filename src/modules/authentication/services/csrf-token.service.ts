@@ -43,6 +43,11 @@ export class CsrfTokenService {
             return queryToken;
         }
 
+        const body: unknown = request.body;
+        if (typeof body === 'object' && body !== null && 'csrfToken' in body && this.isNonEmptyString(body.csrfToken)) {
+            return body.csrfToken;
+        }
+
         return undefined;
     }
 

@@ -1,3 +1,5 @@
+import fs from 'fs';
+import { join } from 'node:path';
 import { RollenArt } from '../../modules/rolle/domain/rolle.enums.js';
 import { type CronConfig } from './cron.config.js';
 import { type DbConfig } from './db.config.js';
@@ -15,10 +17,13 @@ import { type OxServerConfig } from './ox-server.config.js';
 import { type PortalConfig } from './portal.config.js';
 import { type PrivacyIdeaConfig } from './privacyidea.config.js';
 import { type RedisConfig } from './redis.config.js';
+import { RedisSentinelNodeConfig } from './redis-sentinel-node.config.js';
 import { type SchulconnexConfig } from './schulconnex.config.js';
 import { type SystemConfig } from './system.config.js';
 import { envToEnumArray, envToOptionalBoolean, envToOptionalInteger } from './utils.js';
 import { type VidisConfig } from './vidis.config.js';
+import { plainToInstance } from 'class-transformer';
+import { SharedDomainError } from '../error/shared-domain.error.js';
 
 export type Config = {
     DB: Partial<DbConfig>;
@@ -43,9 +48,22 @@ export type Config = {
 };
 
 const PUSH_OIDC_SECRET_PREFIX: string = 'SCHULCONNEX_PUSH_OIDC_SECRET_';
+const PUSH_OIDC_SECRET_KEY_PREFIX: string = 'push_oidc_client_secrets_';
 
 function readPushOidcClientSecrets(): Record<string, string> | undefined {
     const secrets: [string, string][] = [];
+    const secretsDir: string | undefined = process.env['SCHULCONNEX_PUSH_OIDC_SECRETS_DIR'];
+    if (secretsDir !== undefined) {
+        for (const key of fs.readdirSync(secretsDir)) {
+            if (key.startsWith(PUSH_OIDC_SECRET_KEY_PREFIX)) {
+                secrets.push([
+                    key.slice(PUSH_OIDC_SECRET_KEY_PREFIX.length),
+                    fs.readFileSync(join(secretsDir, key), 'utf8'),
+                ]);
+            }
+        }
+    }
+
     for (const [key, value] of Object.entries(process.env)) {
         if (key.startsWith(PUSH_OIDC_SECRET_PREFIX) && value !== undefined) {
             secrets.push([key.slice(PUSH_OIDC_SECRET_PREFIX.length), value]);
@@ -53,6 +71,20 @@ function readPushOidcClientSecrets(): Record<string, string> | undefined {
     }
 
     return secrets.length > 0 ? Object.fromEntries(secrets) : undefined;
+}
+
+function sentinelNodesFromEnv(): RedisSentinelNodeConfig[] | undefined {
+    const value: string | undefined = process.env['REDIS_SENTINEL_NODES'];
+    if (!value) {
+        return undefined;
+    }
+
+    const nodes: unknown = JSON.parse(value);
+    if (!Array.isArray(nodes)) {
+        throw new SharedDomainError('REDIS_SENTINEL_NODES must be a JSON array', 'REDIS_CONFIGURATION_ERROR');
+    }
+
+    return plainToInstance(RedisSentinelNodeConfig, nodes);
 }
 
 export default (): Config => ({
@@ -97,6 +129,10 @@ export default (): Config => ({
     REDIS: {
         PASSWORD: process.env['REDIS_PASSWORD'],
         HOST: process.env['REDIS_HOST'],
+        SENTINEL_ENABLED: envToOptionalBoolean('REDIS_SENTINEL_ENABLED'),
+        SENTINEL_MASTER_NAME: process.env['REDIS_SENTINEL_MASTER_NAME'],
+        SENTINEL_NODES: sentinelNodesFromEnv(),
+        SENTINEL_USE_TLS: envToOptionalBoolean('REDIS_SENTINEL_USE_TLS'),
     },
     ITSLEARNING: {
         ENABLED: envToOptionalBoolean('ITSLEARNING_ENABLED'),
@@ -158,6 +194,9 @@ export default (): Config => ({
         GROUP_ID: process.env['KAFKA_GROUP_ID'],
         SESSION_TIMEOUT: envToOptionalInteger('KAFKA_SESSION_TIMEOUT'),
         HEARTBEAT_INTERVAL: envToOptionalInteger('KAFKA_HEARTBEAT_INTERVAL'),
+        MAX_POLL_INTERVAL: envToOptionalInteger('KAFKA_MAX_POLL_INTERVAL'),
+        HANDLER_TIMEOUT: envToOptionalInteger('KAFKA_HANDLER_TIMEOUT'),
+        HANDLER_CANCEL_GRACE: envToOptionalInteger('KAFKA_HANDLER_CANCEL_GRACE'),
         ENABLED: envToOptionalBoolean('KAFKA_ENABLED'),
         SSL_ENABLED: envToOptionalBoolean('KAFKA_SSL_ENABLED'),
         SSL_CA_PATH: process.env['KAFKA_SSL_CA_PATH'],

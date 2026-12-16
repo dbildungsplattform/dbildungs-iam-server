@@ -12,8 +12,11 @@ import {
     MultipleRollenartenError,
 } from '../../../shared/error/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
-import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
+import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { EmailAddressNotFoundError } from '../../email/error/email-address-not-found.error.js';
+import { type Organisation } from '../../organisation/domain/organisation.js';
+import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
+import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 import { type Person } from '../../person/domain/person.js';
 import { PersonRepository } from '../../person/persistence/person.repository.js';
 import {
@@ -30,6 +33,7 @@ describe('UserExternaldataService', () => {
     let personenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
     let personRepositoryMock: DeepMocked<PersonRepository>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
+    let organisationRepositoryMock: DeepMocked<OrganisationRepository>;
 
     const oxContextId: string = 'test-context-id';
     const keycloakClientId: string = 'the-angebot-client';
@@ -59,6 +63,10 @@ describe('UserExternaldataService', () => {
                     provide: EmailResolverService,
                     useValue: createMock<EmailResolverService>(EmailResolverService),
                 },
+                {
+                    provide: OrganisationRepository,
+                    useValue: createMock<OrganisationRepository>(OrganisationRepository),
+                },
             ],
         }).compile();
 
@@ -66,6 +74,7 @@ describe('UserExternaldataService', () => {
         personenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
         personRepositoryMock = module.get(PersonRepository);
         emailResolverServiceMock = module.get(EmailResolverService);
+        organisationRepositoryMock = module.get(OrganisationRepository);
     });
 
     afterEach(() => {
@@ -270,6 +279,109 @@ describe('UserExternaldataService', () => {
                 expect(result.ok).toBe(false);
                 if (!result.ok) {
                     expect(result.error).toBeInstanceOf(MultipleRollenartenError);
+                }
+            });
+        });
+
+        describe('when includeSchulenVonBehoerden is true', () => {
+            const setupBehoerdenPermission = (): { person: Person<true>; behoerde: Organisation<true> } => {
+                const person: Person<true> = DoFactory.createPerson(true);
+                const behoerde: Organisation<true> = DoFactory.createOrganisation(true, {
+                    typ: OrganisationsTyp.BEHOERDE,
+                });
+                const permittedPk: ExternalPkData = createExternalPkData({
+                    organisationId: behoerde.id,
+                    organisationTyp: OrganisationsTyp.BEHOERDE,
+                    serviceProvider: [DoFactory.createServiceProvider(true, { keycloakClientId })],
+                });
+
+                personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
+                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+                personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([permittedPk]);
+
+                return { person, behoerde };
+            };
+
+            it('should return school kennungen for the permitted Behörde', async () => {
+                const { person, behoerde }: { person: Person<true>; behoerde: Organisation<true> } =
+                    setupBehoerdenPermission();
+                organisationRepositoryMock.findSchulKennungenVonBehoerden.mockResolvedValueOnce(['1111111', '2222222']);
+
+                const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
+                    person.keycloakUserId!,
+                    keycloakClientId,
+                    false,
+                    true,
+                );
+
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).toHaveBeenCalledWith([behoerde.id]);
+                expect(result.ok).toBe(true);
+                if (result.ok) {
+                    expect(result.value.schulenVonBehoerden).toEqual(['1111111', '2222222']);
+                }
+            });
+
+            it('should not resolve Behörden when includeSchulenVonBehoerden is false', async () => {
+                const { person }: { person: Person<true> } = setupBehoerdenPermission();
+
+                const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
+                    person.keycloakUserId!,
+                    keycloakClientId,
+                    false,
+                    false,
+                );
+
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
+                expect(result.ok).toBe(true);
+                if (result.ok) {
+                    expect(result.value.schulenVonBehoerden).toBeUndefined();
+                }
+            });
+
+            it('should not resolve Behörden when the permission is not a Behörde', async () => {
+                const { person }: { person: Person<true> } = setupPermittedPerson();
+
+                const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
+                    person.keycloakUserId!,
+                    keycloakClientId,
+                    false,
+                    true,
+                );
+
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
+                expect(result.ok).toBe(true);
+                if (result.ok) {
+                    expect(result.value.schulenVonBehoerden).toEqual([]);
+                }
+            });
+
+            it('should ignore Behörden whose permission belongs to another Angebot', async () => {
+                const person: Person<true> = DoFactory.createPerson(true);
+                const schulePk: ExternalPkData = createExternalPkData({
+                    organisationTyp: OrganisationsTyp.SCHULE,
+                    serviceProvider: [DoFactory.createServiceProvider(true, { keycloakClientId })],
+                });
+                const otherAngebotBehoerdePk: ExternalPkData = createExternalPkData({
+                    organisationId: faker.string.uuid(),
+                    organisationTyp: OrganisationsTyp.BEHOERDE,
+                    serviceProvider: [DoFactory.createServiceProvider(true, { keycloakClientId: 'other-client' })],
+                });
+
+                personRepositoryMock.findByKeycloakUserId.mockResolvedValueOnce(person);
+                personenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+                personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([schulePk, otherAngebotBehoerdePk]);
+
+                const result: Result<UserExternalData, DomainError> = await sut.getExternalData(
+                    person.keycloakUserId!,
+                    keycloakClientId,
+                    false,
+                    true,
+                );
+
+                expect(organisationRepositoryMock.findSchulKennungenVonBehoerden).not.toHaveBeenCalled();
+                expect(result.ok).toBe(true);
+                if (result.ok) {
+                    expect(result.value.schulenVonBehoerden).toEqual([]);
                 }
             });
         });

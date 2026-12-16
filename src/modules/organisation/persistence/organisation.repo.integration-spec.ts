@@ -142,7 +142,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 faker.string.uuid(),
-                faker.string.uuid(),
                 faker.lorem.word(),
                 faker.string.uuid(),
                 undefined,
@@ -151,7 +150,6 @@ describe('OrganisationRepository', () => {
 
             const expectedProperties: string[] = [
                 'administriertVon',
-                'zugehoerigZu',
                 'kennung',
                 'name',
                 'namensergaenzung',
@@ -280,7 +278,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
                 faker.company.name(),
             );
@@ -306,7 +303,6 @@ describe('OrganisationRepository', () => {
                 faker.lorem.word(),
                 OrganisationsTyp.SCHULE,
                 undefined,
-                sut.ROOT_ORGANISATION_ID,
                 sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
                 faker.company.name(),
@@ -345,7 +341,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 faker.string.uuid(),
-                faker.string.uuid(),
                 '05674',
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -360,7 +355,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 faker.string.uuid(),
-                faker.string.uuid(),
                 '44123',
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -374,7 +368,6 @@ describe('OrganisationRepository', () => {
                 'TestSchule',
                 OrganisationsTyp.SCHULE,
                 undefined,
-                faker.string.uuid(),
                 faker.string.uuid(),
                 '75693',
                 faker.lorem.word(),
@@ -489,7 +482,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 undefined,
-                undefined,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -504,7 +496,6 @@ describe('OrganisationRepository', () => {
                 faker.string.alphanumeric(10),
                 OrganisationsTyp.TRAEGER,
                 undefined,
-                root.id,
                 root.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
@@ -521,7 +512,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 traeger.id,
-                traeger.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -532,7 +522,6 @@ describe('OrganisationRepository', () => {
                 name: 'Testklasse',
                 typ: OrganisationsTyp.KLASSE,
                 administriertVon: schule.id,
-                zugehoerigZu: schule.id,
                 itslearningEnabled: false,
             });
 
@@ -631,7 +620,108 @@ describe('OrganisationRepository', () => {
             expect(result[0]?.createdAt).not.toBeUndefined();
             expect(result[0]?.updatedAt).not.toBeUndefined();
             expect(result[0]?.administriertVon).not.toBeUndefined();
-            expect(result[0]?.zugehoerigZu).not.toBeUndefined();
+        });
+    });
+
+    describe('findSchulKennungenVonBehoerden', () => {
+        async function createOrganisationEntity(
+            typ: OrganisationsTyp,
+            administriertVon?: string,
+            kennung?: string,
+        ): Promise<string> {
+            const entity: OrganisationEntity = em.create(OrganisationEntity, {
+                id: faker.string.uuid(),
+                name: faker.lorem.word(),
+                typ,
+                administriertVon,
+                kennung,
+                itslearningEnabled: false,
+            });
+            await em.persist(entity).flush();
+
+            return entity.id;
+        }
+
+        async function createOrganisationsbeziehung(
+            quellId: string,
+            zielId: string,
+            typ: OrganisationsbeziehungsTyp,
+        ): Promise<void> {
+            await em
+                .persist(
+                    em.create(OrganisationsbeziehungEntity, {
+                        quellOrganisationId: quellId,
+                        zielOrganisationId: zielId,
+                        typ,
+                    }),
+                )
+                .flush();
+        }
+
+        it('should return an empty array when no Behoerden are given', async () => {
+            const result: string[] = await sut.findSchulKennungenVonBehoerden([]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return only Schulen with a SCHULAUFSICHT relation to the given Behoerde', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const andereBehoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE, undefined, '1111111');
+            const andereSchuleId: string = await createOrganisationEntity(
+                OrganisationsTyp.SCHULE,
+                undefined,
+                '2222222',
+            );
+            await createOrganisationsbeziehung(schuleId, behoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+            await createOrganisationsbeziehung(
+                andereSchuleId,
+                andereBehoerdeId,
+                OrganisationsbeziehungsTyp.SCHULAUFSICHT,
+            );
+
+            const result: string[] = await sut.findSchulKennungenVonBehoerden([behoerdeId]);
+
+            expect(result).toEqual(['1111111']);
+        });
+
+        it('should include Schulen assigned to a Behoerde below the given Behoerde', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const unterBehoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE, behoerdeId);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE, undefined, '1111111');
+            await createOrganisationsbeziehung(schuleId, unterBehoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+
+            const result: string[] = await sut.findSchulKennungenVonBehoerden([behoerdeId]);
+
+            expect(result).toEqual(['1111111']);
+        });
+
+        it('should combine both paths across Behoerden and return each non-empty school kennung once', async () => {
+            const first: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const second: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const traeger: string = await createOrganisationEntity(OrganisationsTyp.TRAEGER, first, '3333333');
+            await createOrganisationEntity(OrganisationsTyp.SCHULE, traeger, '1111111');
+            await createOrganisationEntity(OrganisationsTyp.SCHULE, first);
+            await createOrganisationEntity(OrganisationsTyp.SCHULE, first, '');
+            const schule: string = await createOrganisationEntity(OrganisationsTyp.SCHULE, second, '2222222');
+            await createOrganisationsbeziehung(schule, first, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+            await createOrganisationEntity(OrganisationsTyp.SCHULE, second, '4444444');
+
+            const result: string[] = await sut.findSchulKennungenVonBehoerden([first, second]);
+
+            expect(result.sort()).toEqual(['1111111', '2222222', '4444444']);
+        });
+
+        it('should ignore other relation types and organisations that are not Schulen', async () => {
+            const behoerdeId: string = await createOrganisationEntity(OrganisationsTyp.BEHOERDE);
+            const schuleId: string = await createOrganisationEntity(OrganisationsTyp.SCHULE, undefined, '1111111');
+            const traegerId: string = await createOrganisationEntity(OrganisationsTyp.TRAEGER, undefined, '2222222');
+            await createOrganisationsbeziehung(schuleId, behoerdeId, OrganisationsbeziehungsTyp.SCHULTRAEGER);
+            await createOrganisationsbeziehung(traegerId, behoerdeId, OrganisationsbeziehungsTyp.SCHULAUFSICHT);
+
+            const result: string[] = await sut.findSchulKennungenVonBehoerden([behoerdeId]);
+
+            expect(result).toEqual([]);
         });
     });
 
@@ -655,7 +745,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 undefined,
-                undefined,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -673,7 +762,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 root.id,
-                root.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -690,7 +778,6 @@ describe('OrganisationRepository', () => {
                 faker.string.alphanumeric(10),
                 OrganisationsTyp.ROOT,
                 undefined,
-                traeger.id,
                 traeger.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
@@ -792,7 +879,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 undefined,
-                undefined,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -807,7 +893,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 root.id,
-                root.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -821,7 +906,6 @@ describe('OrganisationRepository', () => {
                 faker.string.alphanumeric(10),
                 OrganisationsTyp.ROOT,
                 undefined,
-                traeger.id,
                 traeger.id,
                 faker.string.numeric(6),
                 faker.lorem.word(),
@@ -943,7 +1027,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 faker.string.uuid(),
-                faker.string.uuid(),
                 'Root',
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -958,7 +1041,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 ROOT_ORGANISATION_ID,
-                faker.string.uuid(),
                 'Öffentliche Schulen Land Schleswig-Holstein',
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -973,7 +1055,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 ROOT_ORGANISATION_ID,
-                faker.string.uuid(),
                 'Ersatzschulen Land Schleswig-Holstein',
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -1265,13 +1346,11 @@ describe('OrganisationRepository', () => {
                     undefined,
                     undefined,
                     undefined,
-                    undefined,
                 );
 
                 const oeffentlich: Organisation<false, false> | DomainError = Organisation.createNew(
                     'Öffentliche Schulen Land Schleswig-Holstein',
                     OrganisationsTyp.ROOT,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     undefined,
                     undefined,
@@ -1298,7 +1377,6 @@ describe('OrganisationRepository', () => {
 
                     const schultraeger: Organisation<false> = DoFactory.createOrganisationAggregate(false, {
                         typ: OrganisationsTyp.TRAEGER,
-                        zugehoerigZu: savedParent.id ?? '',
                         administriertVon: savedParent.id ?? '',
                     });
                     const savedSchultraeger: Organisation<true> = await sut.save(schultraeger);
@@ -1322,7 +1400,6 @@ describe('OrganisationRepository', () => {
                         {
                             typ: OrganisationsTyp.TRAEGER,
                             administriertVon: savedOeffentlich.id,
-                            zugehoerigZu: savedOeffentlich.id,
                             name,
                         },
                     );
@@ -1331,7 +1408,6 @@ describe('OrganisationRepository', () => {
                     const schultraeger: Organisation<false, false> = DoFactory.createOrganisationAggregate(false, {
                         typ: OrganisationsTyp.TRAEGER,
                         administriertVon: savedOeffentlich.id,
-                        zugehoerigZu: savedOeffentlich.id,
                     });
                     const savedSchultraeger: Organisation<true> = await sut.save(schultraeger);
 
@@ -1351,7 +1427,6 @@ describe('OrganisationRepository', () => {
                     const schultraeger: Organisation<false, false> = DoFactory.createOrganisationAggregate(false, {
                         typ: OrganisationsTyp.TRAEGER,
                         administriertVon: savedOeffentlich.id,
-                        zugehoerigZu: savedOeffentlich.id,
                         name: 'OldName',
                     });
                     const savedSchultraeger: Organisation<true> = await sut.save(schultraeger);
@@ -1396,7 +1471,6 @@ describe('OrganisationRepository', () => {
             const orga: Organisation<false> | DomainError = Organisation.createNew(
                 faker.company.name(),
                 OrganisationsTyp.SCHULE,
-                sut.ROOT_ORGANISATION_ID,
                 sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
                 undefined,
@@ -1454,7 +1528,6 @@ describe('OrganisationRepository', () => {
             const orga: Organisation<false> | DomainError = Organisation.createNew(
                 faker.company.name(),
                 OrganisationsTyp.KLASSE,
-                sut.ROOT_ORGANISATION_ID,
                 sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
                 undefined,
@@ -1545,7 +1618,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 faker.string.uuid(),
-                faker.string.uuid(),
                 faker.string.numeric(),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -1561,7 +1633,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.ROOT,
                 undefined,
                 ROOT_ORGANISATION_ID,
-                faker.string.uuid(),
                 faker.string.numeric(),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -1577,7 +1648,6 @@ describe('OrganisationRepository', () => {
                 OrganisationsTyp.SCHULE,
                 undefined,
                 ROOT_ORGANISATION_ID,
-                faker.string.uuid(),
                 faker.string.numeric(),
                 faker.lorem.word(),
                 faker.string.uuid(),
@@ -1677,7 +1747,6 @@ describe('OrganisationRepository', () => {
                 const savedSchule: Organisation<true, false> = await sut.save(
                     DoFactory.createOrganisationAggregate(false, {
                         administriertVon: organisationEntity2.id,
-                        zugehoerigZu: organisationEntity2.id,
                         typ: OrganisationsTyp.SCHULE,
                         kennung: '1234567',
                         name: 'Alte Schule',
@@ -1687,7 +1756,6 @@ describe('OrganisationRepository', () => {
 
                 savedSchule.kennung = '7654321';
                 savedSchule.name = 'Neue Schule';
-                savedSchule.zugehoerigZu = organisationEntity3.id;
 
                 const result: Organisation<true> = await sut.save(savedSchule);
 
@@ -1700,8 +1768,6 @@ describe('OrganisationRepository', () => {
                         itslearningEnabled: result.itslearningEnabled,
                         oldKennung: '1234567',
                         oldName: 'Alte Schule',
-                        oldZugehoerigZu: organisationEntity2.id,
-                        zugehoerigZu: organisationEntity3.id,
                     }),
                     expect.objectContaining<Partial<KafkaSchuleUpdatedEvent>>({
                         organisationId: result.id,
@@ -1710,8 +1776,6 @@ describe('OrganisationRepository', () => {
                         itslearningEnabled: result.itslearningEnabled,
                         oldKennung: '1234567',
                         oldName: 'Alte Schule',
-                        oldZugehoerigZu: organisationEntity2.id,
-                        zugehoerigZu: organisationEntity3.id,
                     }),
                 );
             });
@@ -1724,7 +1788,6 @@ describe('OrganisationRepository', () => {
                 faker.company.name(),
                 OrganisationsTyp.SCHULE,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
             );
             if (orgaA instanceof DomainError) {
@@ -1735,7 +1798,6 @@ describe('OrganisationRepository', () => {
             const orgaB: Organisation<false> | DomainError = Organisation.createNew(
                 faker.company.name(),
                 OrganisationsTyp.SCHULE,
-                mappedOrgaA.id,
                 mappedOrgaA.id,
                 faker.string.numeric(6),
             );
@@ -1753,7 +1815,6 @@ describe('OrganisationRepository', () => {
                 faker.company.name(),
                 OrganisationsTyp.SCHULE,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
             );
             if (orgaA instanceof DomainError) {
@@ -1764,7 +1825,6 @@ describe('OrganisationRepository', () => {
             const orgaB: Organisation<false> | DomainError = Organisation.createNew(
                 faker.company.name(),
                 OrganisationsTyp.SCHULE,
-                sut.ROOT_ORGANISATION_ID,
                 sut.ROOT_ORGANISATION_ID,
                 faker.string.numeric(6),
             );
@@ -1785,7 +1845,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -1814,7 +1873,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -1888,7 +1946,6 @@ describe('OrganisationRepository', () => {
                         faker.company.name(),
                         OrganisationsTyp.SCHULE,
                         sut.ROOT_ORGANISATION_ID,
-                        sut.ROOT_ORGANISATION_ID,
                         faker.string.numeric(6),
                     );
                     if (orga instanceof DomainError) {
@@ -1929,7 +1986,6 @@ describe('OrganisationRepository', () => {
                     'Test' + faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
                 if (orga instanceof DomainError) {
@@ -1943,7 +1999,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -1978,7 +2033,6 @@ describe('OrganisationRepository', () => {
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     '1234567',
                 );
                 if (orga instanceof DomainError) {
@@ -1992,7 +2046,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2026,7 +2079,6 @@ describe('OrganisationRepository', () => {
                 'dummy-name',
                 OrganisationsTyp.SCHULE,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 'dummy-kennung',
             );
             if (orgaToFind instanceof DomainError) {
@@ -2043,7 +2095,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2075,7 +2126,6 @@ describe('OrganisationRepository', () => {
                 'dummy-name',
                 OrganisationsTyp.SCHULE,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 'dummy-kennung',
             );
             if (orgaToFind instanceof DomainError) {
@@ -2092,7 +2142,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2125,7 +2174,6 @@ describe('OrganisationRepository', () => {
                 'dummy-name',
                 OrganisationsTyp.SCHULE,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 'dummy-kennung',
             );
             if (orgaToFind instanceof DomainError) {
@@ -2142,7 +2190,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     'Test' + faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2178,7 +2225,6 @@ describe('OrganisationRepository', () => {
                     'dummy-name',
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     'dummy-kennung',
                 );
                 if (orga instanceof DomainError) {
@@ -2193,7 +2239,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2234,7 +2279,6 @@ describe('OrganisationRepository', () => {
                 faker.company.name(),
                 OrganisationsTyp.LAND,
                 sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
                 '',
                 'Öffentliche Schulen Land Schleswig-Holstein',
                 undefined,
@@ -2252,7 +2296,6 @@ describe('OrganisationRepository', () => {
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     mappedOrgaLand.id,
-                    mappedOrgaLand.id,
                     faker.string.numeric(6),
                     undefined,
                     undefined,
@@ -2269,7 +2312,6 @@ describe('OrganisationRepository', () => {
                     faker.company.name(),
                     OrganisationsTyp.TRAEGER,
                     mappedOrgaLand.id,
-                    mappedOrgaLand.id,
                     faker.string.numeric(6),
                     undefined,
                     undefined,
@@ -2285,7 +2327,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                     undefined,
@@ -2395,93 +2436,6 @@ describe('OrganisationRepository', () => {
             expect(result[0]).not.toContainEqual(expect.objectContaining({ id: orgas[11]!.id }));
         });
 
-        it('should return all authorized organisations with correct type and parent under zugehoerig zu', async () => {
-            const orgas: OrganisationEntity[] = [];
-            const orgaLand: Organisation<false> | DomainError = Organisation.createNew(
-                faker.company.name(),
-                OrganisationsTyp.LAND,
-                sut.ROOT_ORGANISATION_ID,
-                sut.ROOT_ORGANISATION_ID,
-                '',
-                'Öffentliche Schulen Land Schleswig-Holstein',
-                undefined,
-                undefined,
-            );
-            if (orgaLand instanceof DomainError) {
-                return;
-            }
-            const mappedOrgaLand: OrganisationEntity = em.create(OrganisationEntity, mapOrgaAggregateToData(orgaLand));
-            await em.persist(mappedOrgaLand).flush();
-            orgas.push(mappedOrgaLand);
-
-            for (let i: number = 0; i < 3; i++) {
-                const orga: Organisation<false> | DomainError = Organisation.createNew(
-                    faker.company.name(),
-                    OrganisationsTyp.SCHULE,
-                    mappedOrgaLand.id,
-                    mappedOrgaLand.id,
-                    faker.string.numeric(6),
-                    undefined,
-                    undefined,
-                );
-                if (orga instanceof DomainError) {
-                    throw new Error('could not create Schule under Land');
-                }
-                const mappedOrga: OrganisationEntity = em.create(OrganisationEntity, mapOrgaAggregateToData(orga));
-                await em.persist(mappedOrga).flush();
-                orgas.push(mappedOrga);
-            }
-            for (let i: number = 0; i < 3; i++) {
-                const orga: Organisation<false> | DomainError = Organisation.createNew(
-                    faker.company.name(),
-                    OrganisationsTyp.TRAEGER,
-                    mappedOrgaLand.id,
-                    mappedOrgaLand.id,
-                    faker.string.numeric(6),
-                    undefined,
-                    undefined,
-                );
-                if (orga instanceof DomainError) {
-                    throw new Error('could not create Traeger');
-                }
-                const mappedOrga: OrganisationEntity = em.create(OrganisationEntity, mapOrgaAggregateToData(orga));
-                await em.persist(mappedOrga).flush();
-                orgas.push(mappedOrga);
-            }
-            for (let i: number = 0; i < 3; i++) {
-                const orga: Organisation<false> | DomainError = Organisation.createNew(
-                    faker.company.name(),
-                    OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
-                    faker.string.numeric(6),
-                    undefined,
-                    undefined,
-                );
-                if (orga instanceof DomainError) {
-                    throw new Error('could not create Schule under root');
-                }
-                const mappedOrga: OrganisationEntity = em.create(OrganisationEntity, mapOrgaAggregateToData(orga));
-                await em.persist(mappedOrga).flush();
-                orgas.push(mappedOrga);
-            }
-            const personPermissions: DeepMocked<PersonPermissions> = createPersonPermissionsMock();
-            personPermissions.getOrgIdsWithSystemrecht.mockResolvedValue({
-                all: true,
-            });
-
-            const result: [Organisation<true>[], number, number] = await sut.findAuthorized(
-                personPermissions,
-                [RollenSystemRecht.SCHULEN_VERWALTEN],
-                { zugehoerigZu: [mappedOrgaLand.id], typ: OrganisationsTyp.SCHULE },
-            );
-
-            expect(result[1]).toBe(3);
-            expect(result[0].some((org: Organisation<true>) => org.id === orgas[1]!.id)).toBeTruthy();
-            expect(result[0].some((org: Organisation<true>) => org.id === orgas[2]!.id)).toBeTruthy();
-            expect(result[0].some((org: Organisation<true>) => org.id === orgas[3]!.id)).toBeTruthy();
-        });
-
         it('should exclude type', async () => {
             const orgas: OrganisationEntity[] = [];
             for (let i: number = 0; i < 2; i++) {
@@ -2489,7 +2443,6 @@ describe('OrganisationRepository', () => {
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                     undefined,
                     undefined,
@@ -2505,7 +2458,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.TRAEGER,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                     undefined,
@@ -2522,7 +2474,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.KLASSE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                     undefined,
@@ -2724,7 +2675,6 @@ describe('OrganisationRepository', () => {
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
                 if (orga instanceof DomainError) {
@@ -2754,7 +2704,6 @@ describe('OrganisationRepository', () => {
                     'Test' + faker.company.name(),
                     OrganisationsTyp.SCHULE,
                     sut.ROOT_ORGANISATION_ID,
-                    sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
                 if (orga instanceof DomainError) {
@@ -2768,7 +2717,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );
@@ -2803,7 +2751,6 @@ describe('OrganisationRepository', () => {
                     const orga: Organisation<false> | DomainError = Organisation.createNew(
                         `Organisation ${5 - i}`, // Reverse order for testing sorting
                         OrganisationsTyp.SCHULE,
-                        sut.ROOT_ORGANISATION_ID,
                         sut.ROOT_ORGANISATION_ID,
                         faker.string.numeric(6),
                     );
@@ -2893,7 +2840,6 @@ describe('OrganisationRepository', () => {
                 const orga: Organisation<false> | DomainError = Organisation.createNew(
                     faker.company.name(),
                     OrganisationsTyp.SCHULE,
-                    sut.ROOT_ORGANISATION_ID,
                     sut.ROOT_ORGANISATION_ID,
                     faker.string.numeric(6),
                 );

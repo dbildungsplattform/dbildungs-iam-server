@@ -22,8 +22,8 @@ import { type PersonenkontextEventKontextData } from '../../../../shared/events/
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { type PersonenkontextID, type PersonID, type RolleID } from '../../../../shared/types/index.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
+import { EmailResolverService } from '../../../email-resolver/domain/email-resolver.service.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
-import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
 import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
@@ -1102,6 +1102,97 @@ describe('SchulconnexPushHandler', () => {
             expectErrResult(result);
             expect(result.error).toEqual(new SchulconnexPushError(`Person ${person.id} not found`));
 
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should push person update to registry', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(person));
+        });
+
+        it('should not push person update to registry if no contexts exist', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            const secondRegistry: SchulconnexPushRegistry<true> = createRegistry('registry-2', 'service-provider-2');
+            registryRepoMock.findAll.mockResolvedValueOnce([secondRegistry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle).toHaveBeenCalledTimes(1);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should collect errors if upsert fails', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            const error: DomainError = new DomainErrorMock('Person upsert failed');
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(new SchulconnexPushError(`Could not update Person ${person.id}`, [error]));
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Could not update Person ${person.id}`,
+                error,
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(person));
+        });
+
+        it('should call keepAlive', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event, keepAlive);
+
+            expectOkResult(result);
+            expect(keepAlive).toHaveBeenCalled();
+        });
+    });
+
+    describe('handlePersonRenamedEvent', () => {
+        it('should log receipt and return without updating person when no registries exist', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(registryRepoMock.findAll).toHaveBeenCalledOnce();
+            expect(personRepoMock.findById).toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should return error if person could not be found', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([]);
+            personRepoMock.findById.mockResolvedValueOnce(undefined);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(new SchulconnexPushError(`Person ${person.id} not found`));
             expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
         });
 

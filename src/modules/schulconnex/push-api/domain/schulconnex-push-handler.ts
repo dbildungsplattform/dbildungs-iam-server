@@ -20,8 +20,8 @@ import { PersonenkontextEventKontextData } from '../../../../shared/events/perso
 import { PersonenkontextUpdatedEvent } from '../../../../shared/events/personenkontext-updated.event.js';
 import { OrganisationID, PersonenkontextID, PersonID, RolleID } from '../../../../shared/types/aggregate-ids.types.js';
 import { Err, Ok } from '../../../../shared/util/result.js';
-import { EmailResolverService } from '../../../email-microservice/domain/email-resolver.service.js';
 import { EmailAddressStatus } from '../../../email/domain/email-address.js';
+import { EmailResolverService } from '../../../email-resolver/domain/email-resolver.service.js';
 import { UserLock } from '../../../keycloak-administration/domain/user-lock.js';
 import { UserLockRepository } from '../../../keycloak-administration/repository/user-lock.repository.js';
 import { OrganisationsTyp } from '../../../organisation/domain/organisation.enums.js';
@@ -42,6 +42,7 @@ import { SchulconnexPushPersonenkontextDto } from '../adapter/domain/schulconnex
 import { Organisation } from '../../../organisation/domain/organisation.js';
 import { RolleUpdatedEvent } from '../../../../shared/events/rolle-updated.event.js';
 import { Personenkontext } from '../../../personenkontext/domain/personenkontext.js';
+import { KafkaRolleUpdatedEvent } from '../../../../shared/events/kafka-rolle-updated.event.js';
 
 type EmailSource =
     | {
@@ -80,7 +81,7 @@ export class SchulconnexPushHandler {
     ) {}
 
     @EventHandler(RolleUpdatedEvent)
-    @KafkaEventHandler(RolleUpdatedEvent)
+    @KafkaEventHandler(KafkaRolleUpdatedEvent)
     @EnsureRequestContext((handler: SchulconnexPushHandler) => handler.em)
     public async handleRolleUpdatedEvent(
         event: RolleUpdatedEvent,

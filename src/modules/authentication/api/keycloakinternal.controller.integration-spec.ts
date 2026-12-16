@@ -14,8 +14,8 @@ import { EntityNotFoundError, MissingPermissionsError, MultipleRollenartenError 
 import { SharedExceptionFilter } from '../../../shared/filter/shared-exception-filter.js';
 import { ValidationExceptionFilter } from '../../../shared/filter/validation-exception-filter.js';
 import { Ok } from '../../../shared/util/result.js';
-import { EmailResolverService } from '../../email-microservice/domain/email-resolver.service.js';
-import { EmailMicroserviceModule } from '../../email-microservice/email-microservice.module.js';
+import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
+import { EmailResolverModule } from '../../email-resolver/email-resolver.module.js';
 import { type Person } from '../../person/domain/person.js';
 import { PersonRepository } from '../../person/persistence/person.repository.js';
 import { PersonModule } from '../../person/person.module.js';
@@ -32,6 +32,7 @@ import { UserExternaldataService } from '../domain/user-externaldata.service.js'
 import { AuthenticationExceptionFilter } from './authentication-exception-filter.js';
 import { UserExternalDataV2Response } from './externaldata/user-externaldata-v2.response.js';
 import { KeycloakInternalController } from './keycloakinternal.controller.js';
+import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 
 describe('KeycloakInternalController', () => {
     let module: TestingModule;
@@ -49,13 +50,14 @@ describe('KeycloakInternalController', () => {
                 PersonModule,
                 PersonenKontextModule,
                 RolleModule,
-                EmailMicroserviceModule,
+                EmailResolverModule,
             ],
             providers: [
                 KeycloakInternalController,
                 UserExternaldataService,
                 ExternalDataCacheInterceptor,
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
+                { provide: OrganisationRepository, useValue: createMock(OrganisationRepository) },
                 { provide: APP_FILTER, useClass: ValidationExceptionFilter },
                 { provide: APP_FILTER, useClass: AuthenticationExceptionFilter },
                 { provide: APP_FILTER, useClass: SharedExceptionFilter },

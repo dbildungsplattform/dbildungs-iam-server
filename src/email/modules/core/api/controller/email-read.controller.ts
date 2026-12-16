@@ -11,7 +11,6 @@ import {
 import { FindEmailAddressBySpshPersonIdPathParams } from '../dtos/params/find-email-address-by-spsh-person-id.pathparams.js';
 import { EmailAddressResponse } from '../dtos/response/email-address.response.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
-import { Public } from '../../decorator/public.decorator.js';
 import { EmailAddressRepo } from '../../persistence/email-address.repo.js';
 import { OxAdapter } from '../../../ox/adapter/domain/ox.adapter.js';
 import { FindEmailAddressPathParams } from '../dtos/params/find-email-address.pathparams.js';
@@ -37,7 +36,6 @@ export class EmailReadController {
     ) {}
 
     @Get('spshperson/:spshPersonId')
-    @Public()
     @ApiOperation({ description: 'Get email-addresses by personId.' })
     @ApiOkResponse({
         description: 'The email-addresses for corresponding person were successfully returned.',
@@ -69,7 +67,6 @@ export class EmailReadController {
     }
 
     @Get('email/:emailAddress')
-    @Public()
     @ApiOperation({ description: 'Get email-address response by email-address.' })
     @ApiOkResponse({
         description: 'The email-address response for corresponding email-address was successfully returned.',
@@ -100,7 +97,6 @@ export class EmailReadController {
     }
 
     @Post('spshpersons')
-    @Public()
     @ApiOperation({ description: 'Get email-addresses by personIds.' })
     @ApiOkResponse({
         description: 'The email-addresses for corresponding persons were successfully returned.',
