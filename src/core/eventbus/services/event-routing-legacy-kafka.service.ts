@@ -7,6 +7,8 @@ import { KafkaEventService } from './kafka-event.service.js';
 import { BaseEvent } from '../../../shared/events/index.js';
 import { ServerConfig } from '../../../shared/config/server.config.js';
 import { KafkaConfig } from '../../../shared/config/kafka.config.js';
+import { DomainError } from '../../../shared/error/domain.error.js';
+import { Ok } from '../../../shared/util/result.js';
 
 export type LegacyKafkaEventPair = {
     legacyEvent: BaseEvent;
@@ -42,6 +44,30 @@ export class EventRoutingLegacyKafkaService {
                 this.eventService.publish(pair.legacyEvent);
             }
         }
+    }
+
+    /**
+     * Like publishMultiple, but resolves only after the events were published and reports failures.
+     * Use it in event handlers, so the source event is not acknowledged before its derived events reached Kafka.
+     */
+    public async publishMultipleOrFail(pairs: LegacyKafkaEventPair[]): Promise<Result<void, DomainError>> {
+        if (pairs.length === 0) {
+            return Ok();
+        }
+
+        if (this.kafkaEnabled) {
+            this.logger.debug(`Publishing ${pairs.length} events to Kafka as batch`);
+            return this.kafkaEventService.publishMultipleOrFail(
+                pairs.map((pair: LegacyKafkaEventPair) => pair.kafkaEvent),
+            );
+        }
+
+        for (const pair of pairs) {
+            this.logger.debug(`Publishing '${pair.legacyEvent.constructor.name}' to legacy event service`);
+            this.eventService.publish(pair.legacyEvent);
+        }
+
+        return Ok();
     }
 
     public publish(legacyEvent: BaseEvent, kafkaEvent?: KafkaEvent): void {

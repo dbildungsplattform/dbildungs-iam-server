@@ -19,6 +19,8 @@ import { RollenerweiterungCreatedEvent } from '../../../shared/events/rollenerwe
 import { RollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-deleted-personkontext.event.js';
 import { RollenerweiterungDeletedEvent } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { PersonID } from '../../../shared/types/aggregate-ids.types.js';
+import { DomainError } from '../../../shared/error/domain.error.js';
+import { Ok } from '../../../shared/util/result.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 
 export const ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: number = 1000;
@@ -45,8 +47,8 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
         event: RollenerweiterungCreatedEvent,
         keepAlive?: () => void,
         signal?: AbortSignal,
-    ): Promise<void> {
-        await this.fanOut(
+    ): Promise<Result<void, DomainError>> {
+        return this.fanOut(
             event,
             (personId: PersonID) => ({
                 legacyEvent: new RollenerweiterungCreatedPersonkontextEvent(
@@ -74,8 +76,8 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
         event: RollenerweiterungDeletedEvent,
         keepAlive?: () => void,
         signal?: AbortSignal,
-    ): Promise<void> {
-        await this.fanOut(
+    ): Promise<Result<void, DomainError>> {
+        return this.fanOut(
             event,
             (personId: PersonID) => ({
                 legacyEvent: new RollenerweiterungDeletedPersonkontextEvent(
@@ -101,7 +103,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
         createEventPair: (personId: PersonID) => LegacyKafkaEventPair,
         keepAlive?: () => void,
         signal?: AbortSignal,
-    ): Promise<void> {
+    ): Promise<Result<void, DomainError>> {
         const logPrefix: string = `[EventID: ${event.eventID}]`;
         this.logger.info(
             `${logPrefix} Received ${event.constructor.name}, orga ${event.organisationId}, rolle ${event.rolleId}, sp ${event.serviceProviderId}`,
@@ -121,7 +123,17 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
                 afterPersonId,
             );
 
-            this.eventService.publishMultiple(personIds.map(createEventPair));
+            // Await every batch: the source event must not be acknowledged before its person events reached Kafka
+            const published: Result<void, DomainError> = await this.eventService.publishMultipleOrFail(
+                personIds.map(createEventPair),
+            );
+            if (!published.ok) {
+                this.logger.logUnknownAsError(
+                    `${logPrefix} Publishing person events failed after ${publishedCount} persons`,
+                    published.error,
+                );
+                return published;
+            }
             publishedCount += personIds.length;
             keepAlive?.();
 
@@ -129,5 +141,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
         } while (personIds.length >= ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE);
 
         this.logger.info(`${logPrefix} Published person events for ${publishedCount} persons`);
+
+        return Ok();
     }
 }

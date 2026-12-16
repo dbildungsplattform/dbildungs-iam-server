@@ -8,7 +8,10 @@ import {
     EventRoutingLegacyKafkaService,
     type LegacyKafkaEventPair,
 } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
+import { KafkaPublishError } from '../../../core/eventbus/error/kafka-publish.error.js';
 import { ClassLogger } from '../../../core/logging/class-logger.js';
+import { type DomainError } from '../../../shared/error/domain.error.js';
+import { Err, Ok } from '../../../shared/util/result.js';
 import { KafkaRollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-created-personkontext.event.js';
 import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted-personkontext.event.js';
 import { RollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-created-personkontext.event.js';
@@ -59,6 +62,7 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
 
     beforeEach(() => {
         vi.resetAllMocks();
+        eventServiceMock.publishMultipleOrFail.mockResolvedValue(Ok());
     });
 
     describe('handleRollenerweiterungCreatedEvent', () => {
@@ -68,14 +72,15 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 personIds,
             );
 
-            await sut.handleRollenerweiterungCreatedEvent(
+            const result: Result<void, DomainError> = await sut.handleRollenerweiterungCreatedEvent(
                 new RollenerweiterungCreatedEvent(organisationId, rolleId, serviceProviderId),
             );
 
+            expect(result).toEqual(Ok());
             expect(
                 personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
             ).toHaveBeenCalledWith(organisationId, rolleId, ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE, undefined);
-            const pairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultiple.mock.calls[0]![0];
+            const pairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultipleOrFail.mock.calls[0]![0];
             expect(pairs).toHaveLength(2);
             pairs.forEach((pair: LegacyKafkaEventPair, index: number) => {
                 const expected: object = { personId: personIds[index], organisationId, rolleId, serviceProviderId };
@@ -99,7 +104,7 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
             );
 
-            const pairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultiple.mock.calls[0]![0];
+            const pairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultipleOrFail.mock.calls[0]![0];
             expect(pairs).toHaveLength(1);
             expect(pairs[0]!.legacyEvent).toBeInstanceOf(RollenerweiterungDeletedPersonkontextEvent);
             expect(pairs[0]!.legacyEvent).toMatchObject({
@@ -141,7 +146,7 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,
                 firstBatch.at(-1),
             );
-            expect(eventServiceMock.publishMultiple).toHaveBeenCalledTimes(2);
+            expect(eventServiceMock.publishMultipleOrFail).toHaveBeenCalledTimes(2);
             expect(keepAlive).toHaveBeenCalledTimes(2);
         });
 
@@ -157,7 +162,63 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
             expect(
                 personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
             ).toHaveBeenCalledTimes(1);
-            expect(eventServiceMock.publishMultiple).toHaveBeenCalledWith([]);
+            expect(eventServiceMock.publishMultipleOrFail).toHaveBeenCalledWith([]);
+        });
+
+        it('should load the next batch only after the previous batch was published', async () => {
+            const firstBatch: PersonID[] = createPersonIds(ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE);
+            let resolvePublish: (result: Result<void, DomainError>) => void = () => {};
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree
+                .mockResolvedValueOnce(firstBatch)
+                .mockResolvedValueOnce([]);
+            eventServiceMock.publishMultipleOrFail.mockReturnValueOnce(
+                new Promise((resolve: (result: Result<void, DomainError>) => void) => {
+                    resolvePublish = resolve;
+                }),
+            );
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const handling: Promise<Result<void, DomainError>> = sut.handleRollenerweiterungCreatedEvent(
+                new RollenerweiterungCreatedEvent(organisationId, rolleId, serviceProviderId),
+                keepAlive,
+            );
+            await vi.waitFor(() => expect(eventServiceMock.publishMultipleOrFail).toHaveBeenCalledOnce());
+
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenCalledOnce();
+            expect(keepAlive).not.toHaveBeenCalled();
+
+            resolvePublish(Ok());
+
+            await expect(handling).resolves.toEqual(Ok());
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenCalledTimes(2);
+        });
+
+        it('should return the error and stop paging when publishing a batch fails', async () => {
+            const error: DomainError = new KafkaPublishError('Kafka batch failed');
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                createPersonIds(ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE),
+            );
+            eventServiceMock.publishMultipleOrFail.mockResolvedValueOnce(Err(error));
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(
+                new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
+                keepAlive,
+            );
+
+            expect(result).toEqual(Err(error));
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenCalledOnce();
+            expect(keepAlive).not.toHaveBeenCalled();
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                expect.stringContaining('Publishing person events failed after 0 persons'),
+                error,
+            );
         });
 
         it('should stop before loading persons when the handler was aborted', async () => {
@@ -175,7 +236,7 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
             expect(
                 personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
             ).not.toHaveBeenCalled();
-            expect(eventServiceMock.publishMultiple).not.toHaveBeenCalled();
+            expect(eventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
         });
     });
 });
