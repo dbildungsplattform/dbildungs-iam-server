@@ -178,8 +178,11 @@ export class SchulconnexPushHandler {
         this.logger.info(`${logPrefix}: Received RollenerweiterungCreatedPersonkontextEvent`);
 
         return this.runExclusiveForPerson(event.personId, () =>
-            this.pushRollenerweiterungToRegistries(event, logPrefix, (registry: SchulconnexPushRegistry<true>) =>
-                this.pushRollenerweiterungCreated(event, registry, keepAlive),
+            this.pushRollenerweiterungToRegistries(
+                event,
+                logPrefix,
+                (registry: SchulconnexPushRegistry<true>, affectedIds: Set<PersonenkontextID>) =>
+                    this.pushRollenerweiterungCreated(event, registry, affectedIds, keepAlive),
             ),
         );
     }
@@ -196,8 +199,11 @@ export class SchulconnexPushHandler {
         this.logger.info(`${logPrefix}: Received RollenerweiterungDeletedPersonkontextEvent`);
 
         return this.runExclusiveForPerson(event.personId, () =>
-            this.pushRollenerweiterungToRegistries(event, logPrefix, (registry: SchulconnexPushRegistry<true>) =>
-                this.pushRollenerweiterungDeleted(event, registry, keepAlive),
+            this.pushRollenerweiterungToRegistries(
+                event,
+                logPrefix,
+                (registry: SchulconnexPushRegistry<true>, affectedIds: Set<PersonenkontextID>) =>
+                    this.pushRollenerweiterungDeleted(event, registry, affectedIds, keepAlive),
             ),
         );
     }
@@ -205,14 +211,30 @@ export class SchulconnexPushHandler {
     private async pushRollenerweiterungToRegistries(
         event: RollenerweiterungPersonkontextEvent,
         logPrefix: string,
-        push: (registry: SchulconnexPushRegistry<true>) => Promise<Result<void, DomainError>>,
+        push: (
+            registry: SchulconnexPushRegistry<true>,
+            affectedIds: Set<PersonenkontextID>,
+        ) => Promise<Result<void, DomainError>>,
     ): Promise<Result<void, DomainError>> {
         const registries: SchulconnexPushRegistry<true>[] = (await this.registryRepo.findAll()).filter(
             (registry: SchulconnexPushRegistry<true>) => registry.serviceProviderId === event.serviceProviderId,
         );
 
+        if (registries.length === 0) {
+            return Ok();
+        }
+
+        // Like the access check, a Rollenerweiterung applies to its organisation and all organisations below it
+        const affectedIds: Set<PersonenkontextID> = new Set(
+            await this.personenkontextRepo.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree(
+                event.personId,
+                event.organisationId,
+                event.rolleId,
+            ),
+        );
+
         const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
-            registries.map(push),
+            registries.map((registry: SchulconnexPushRegistry<true>) => push(registry, affectedIds)),
         );
 
         const failures: unknown[] = this.collectAndLogFailures(results, registries, logPrefix);
@@ -227,6 +249,7 @@ export class SchulconnexPushHandler {
     private async pushRollenerweiterungCreated(
         event: RollenerweiterungCreatedPersonkontextEvent,
         registry: SchulconnexPushRegistry<true>,
+        affectedIds: Set<PersonenkontextID>,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
         const authorizedKontexte: KontextWithOrgaAndRolle[] =
@@ -237,7 +260,7 @@ export class SchulconnexPushHandler {
 
         const newKontexte: KontextWithOrgaAndRolle[] = authorizedKontexte.filter(
             (kontext: KontextWithOrgaAndRolle) =>
-                this.matchesRollenerweiterung(kontext, event) &&
+                affectedIds.has(kontext.personenkontext.id) &&
                 !kontext.rolle.serviceProviderIds.includes(registry.serviceProviderId),
         );
 
@@ -291,36 +314,33 @@ export class SchulconnexPushHandler {
     private async pushRollenerweiterungDeleted(
         event: RollenerweiterungDeletedPersonkontextEvent,
         registry: SchulconnexPushRegistry<true>,
+        affectedIds: Set<PersonenkontextID>,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
-        const [remainingKontexte, allKontexte]: [KontextWithOrgaAndRolle[], KontextWithOrgaAndRolle[]] =
-            await Promise.all([
-                this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
-                    event.personId,
-                    registry.serviceProviderId,
-                ),
-                this.personenkontextRepo.findByPersonWithOrgaAndRolle(event.personId),
-            ]);
+        const remainingKontexte: KontextWithOrgaAndRolle[] =
+            await this.personenkontextRepo.findByPersonAndServiceProviderWithOrgaAndRolle(
+                event.personId,
+                registry.serviceProviderId,
+            );
 
         const remainingIds: Set<PersonenkontextID> = new Set(
             remainingKontexte.map((kontext: KontextWithOrgaAndRolle) => kontext.personenkontext.id),
         );
 
-        const removedKontexte: KontextWithOrgaAndRolle[] = allKontexte.filter(
-            (kontext: KontextWithOrgaAndRolle) =>
-                this.matchesRollenerweiterung(kontext, event) && !remainingIds.has(kontext.personenkontext.id),
+        const removedIds: PersonenkontextID[] = [...affectedIds].filter(
+            (id: PersonenkontextID) => !remainingIds.has(id),
         );
 
-        if (removedKontexte.length === 0) {
+        if (removedIds.length === 0) {
             return Ok();
         }
 
-        for (const kontext of removedKontexte) {
+        for (const kontextId of removedIds) {
             // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
                 registry,
                 event.personId,
-                kontext.personenkontext.id,
+                kontextId,
             );
             keepAlive?.();
             if (!result.ok) {
@@ -335,17 +355,6 @@ export class SchulconnexPushHandler {
         }
 
         return Ok();
-    }
-
-    private matchesRollenerweiterung(
-        kontext: KontextWithOrgaAndRolle,
-        event: RollenerweiterungPersonkontextEvent,
-    ): boolean {
-        return (
-            kontext.organisation.typ !== OrganisationsTyp.KLASSE &&
-            kontext.personenkontext.organisationId === event.organisationId &&
-            kontext.personenkontext.rolleId === event.rolleId
-        );
     }
 
     private async handlePersonenkontextUpdatedEventExclusive(

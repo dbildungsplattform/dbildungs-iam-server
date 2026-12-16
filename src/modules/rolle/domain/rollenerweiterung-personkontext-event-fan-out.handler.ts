@@ -26,8 +26,8 @@ export const ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: number = 1000;
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
 /**
- * Derives one person-specific event per person holding the rolle at the organisation (incl. its classes),
- * so consumers like the Schulconnex push can process every person separately.
+ * Derives one person-specific event per person holding the rolle in a non-Klasse kontext at the organisation
+ * or below it, so consumers like the Schulconnex push can process every person separately.
  */
 @Injectable()
 export class RollenerweiterungPersonkontextEventFanOutHandler {
@@ -114,7 +114,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
         do {
             signal?.throwIfAborted();
 
-            personIds = await this.personenkontextRepo.findPersonIdsWithRolleInOrganisationSubtree(
+            personIds = await this.personenkontextRepo.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
                 event.organisationId,
                 event.rolleId,
                 ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,

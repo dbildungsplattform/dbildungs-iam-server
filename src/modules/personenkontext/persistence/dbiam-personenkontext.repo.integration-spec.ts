@@ -1157,6 +1157,136 @@ describe('dbiam Personenkontext Repo', () => {
         });
     });
 
+    describe('organisation tree queries for Rollenerweiterungen', () => {
+        type Tree = {
+            rolle: Rolle<true>;
+            school: OrganisationEntity;
+            klasse: OrganisationEntity;
+            subSchool: OrganisationEntity;
+            subSubOrga: OrganisationEntity;
+            unrelatedSchool: OrganisationEntity;
+        };
+
+        async function createTree(): Promise<Tree> {
+            const rolle: Rolle<true> = await createRolle();
+            const school: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+            const klasse: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                school.id,
+                OrganisationsTyp.KLASSE,
+            );
+            const subSchool: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                school.id,
+                OrganisationsTyp.SCHULE,
+            );
+            const subSubOrga: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                subSchool.id,
+                OrganisationsTyp.SONSTIGE,
+            );
+            const unrelatedSchool: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+            return { rolle, school, klasse, subSchool, subSubOrga, unrelatedSchool };
+        }
+
+        async function createKontext(
+            personId: string,
+            organisationId: string,
+            rolleId: string,
+        ): Promise<Personenkontext<true>> {
+            return personenkontextRepoInternal.save(
+                createPersonenkontext(false, { personId, organisationId, rolleId }),
+            );
+        }
+
+        describe('findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree', () => {
+            it('should return persons with the rolle at the organisation or any non-Klasse organisation below it', async () => {
+                const tree: Tree = await createTree();
+                const otherRolle: Rolle<true> = await createRolle();
+                const atSchool: Person<true> = await createPerson();
+                const atSubSchool: Person<true> = await createPerson();
+                const atSubSubOrga: Person<true> = await createPerson();
+                const onlyInKlasse: Person<true> = await createPerson();
+                const atUnrelatedSchool: Person<true> = await createPerson();
+                const withOtherRolle: Person<true> = await createPerson();
+                await createKontext(atSchool.id, tree.school.id, tree.rolle.id);
+                await createKontext(atSubSchool.id, tree.subSchool.id, tree.rolle.id);
+                await createKontext(atSubSubOrga.id, tree.subSubOrga.id, tree.rolle.id);
+                await createKontext(onlyInKlasse.id, tree.klasse.id, tree.rolle.id);
+                await createKontext(atUnrelatedSchool.id, tree.unrelatedSchool.id, tree.rolle.id);
+                await createKontext(withOtherRolle.id, tree.school.id, otherRolle.id);
+
+                const personIds: string[] = await sut.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
+                    tree.school.id,
+                    tree.rolle.id,
+                    10,
+                );
+
+                expect(personIds).toEqual([atSchool.id, atSubSchool.id, atSubSubOrga.id].sort());
+            });
+
+            it('should return the next batch after the given person id', async () => {
+                const tree: Tree = await createTree();
+                const persons: Person<true>[] = await Promise.all([createPerson(), createPerson(), createPerson()]);
+                for (const person of persons) {
+                    // eslint-disable-next-line no-await-in-loop
+                    await createKontext(person.id, tree.school.id, tree.rolle.id);
+                }
+                const sortedIds: string[] = persons.map((person: Person<true>) => person.id).sort();
+
+                const firstBatch: string[] = await sut.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
+                    tree.school.id,
+                    tree.rolle.id,
+                    2,
+                );
+                const secondBatch: string[] = await sut.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
+                    tree.school.id,
+                    tree.rolle.id,
+                    2,
+                    firstBatch.at(-1),
+                );
+
+                expect(firstBatch).toEqual(sortedIds.slice(0, 2));
+                expect(secondBatch).toEqual(sortedIds.slice(2));
+            });
+        });
+
+        describe('findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree', () => {
+            it("should return the person's non-Klasse kontexte with the rolle at the organisation or below it", async () => {
+                const tree: Tree = await createTree();
+                const otherRolle: Rolle<true> = await createRolle();
+                const person: Person<true> = await createPerson();
+                const otherPerson: Person<true> = await createPerson();
+                const atSchool: Personenkontext<true> = await createKontext(person.id, tree.school.id, tree.rolle.id);
+                const atSubSubOrga: Personenkontext<true> = await createKontext(
+                    person.id,
+                    tree.subSubOrga.id,
+                    tree.rolle.id,
+                );
+                await createKontext(person.id, tree.klasse.id, tree.rolle.id);
+                await createKontext(person.id, tree.unrelatedSchool.id, tree.rolle.id);
+                await createKontext(person.id, tree.subSchool.id, otherRolle.id);
+                await createKontext(otherPerson.id, tree.school.id, tree.rolle.id);
+
+                const kontextIds: string[] = await sut.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree(
+                    person.id,
+                    tree.school.id,
+                    tree.rolle.id,
+                );
+
+                expect(kontextIds.sort()).toEqual([atSchool.id, atSubSubOrga.id].sort());
+            });
+        });
+    });
+
     describe('find', () => {
         describe('when personenkontext exists', () => {
             it('should return a personenkontext by personId, organisationId, rolleId', async () => {

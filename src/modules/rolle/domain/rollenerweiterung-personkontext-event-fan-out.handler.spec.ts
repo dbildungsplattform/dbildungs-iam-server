@@ -64,18 +64,17 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
     describe('handleRollenerweiterungCreatedEvent', () => {
         it('should publish one created personkontext event per affected person', async () => {
             const personIds: PersonID[] = createPersonIds(2);
-            personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree.mockResolvedValueOnce(personIds);
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                personIds,
+            );
 
             await sut.handleRollenerweiterungCreatedEvent(
                 new RollenerweiterungCreatedEvent(organisationId, rolleId, serviceProviderId),
             );
 
-            expect(personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree).toHaveBeenCalledWith(
-                organisationId,
-                rolleId,
-                ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,
-                undefined,
-            );
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenCalledWith(organisationId, rolleId, ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE, undefined);
             const pairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultiple.mock.calls[0]![0];
             expect(pairs).toHaveLength(2);
             pairs.forEach((pair: LegacyKafkaEventPair, index: number) => {
@@ -92,7 +91,9 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
     describe('handleRollenerweiterungDeletedEvent', () => {
         it('should publish one deleted personkontext event per affected person', async () => {
             const personIds: PersonID[] = createPersonIds(1);
-            personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree.mockResolvedValueOnce(personIds);
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                personIds,
+            );
 
             await sut.handleRollenerweiterungDeletedEvent(
                 new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
@@ -121,7 +122,7 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
         it('should page through all affected persons and keep the handler alive per batch', async () => {
             const firstBatch: PersonID[] = createPersonIds(ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE);
             const secondBatch: PersonID[] = createPersonIds(1);
-            personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree
                 .mockResolvedValueOnce(firstBatch)
                 .mockResolvedValueOnce(secondBatch);
             const keepAlive: Mock<() => void> = vi.fn();
@@ -131,7 +132,9 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 keepAlive,
             );
 
-            expect(personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree).toHaveBeenNthCalledWith(
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenNthCalledWith(
                 2,
                 organisationId,
                 rolleId,
@@ -143,13 +146,17 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
         });
 
         it('should publish an empty batch and stop when no person is affected', async () => {
-            personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree.mockResolvedValueOnce([]);
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                [],
+            );
 
             await sut.handleRollenerweiterungDeletedEvent(
                 new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId),
             );
 
-            expect(personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree).toHaveBeenCalledTimes(1);
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).toHaveBeenCalledTimes(1);
             expect(eventServiceMock.publishMultiple).toHaveBeenCalledWith([]);
         });
 
@@ -165,7 +172,9 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 ),
             ).rejects.toThrow('aborted');
 
-            expect(personenkontextRepoMock.findPersonIdsWithRolleInOrganisationSubtree).not.toHaveBeenCalled();
+            expect(
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+            ).not.toHaveBeenCalled();
             expect(eventServiceMock.publishMultiple).not.toHaveBeenCalled();
         });
     });
