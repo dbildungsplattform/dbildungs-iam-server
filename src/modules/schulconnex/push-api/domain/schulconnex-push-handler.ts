@@ -268,8 +268,6 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
-        const hadAccess: boolean = authorizedKontexte.length > newKontexte.length;
-
         const [person, userLocks, email]: [Option<Person<true>>, UserLock[], Option<PersonEmailResponse>] =
             await Promise.all([
                 this.personRepo.findById(event.personId),
@@ -281,16 +279,16 @@ export class SchulconnexPushHandler {
             return Err(new SchulconnexPushError(`Person ${event.personId} not found`));
         }
 
-        if (!hadAccess) {
-            const result: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
-                id: person.id,
-                vorname: person.vorname,
-                familienname: person.familienname,
-            });
-            keepAlive?.();
-            if (!result.ok) {
-                return result;
-            }
+        // Always upsert the person: other authorized kontexte do not prove the person was already pushed,
+        // e.g. when several Rollenerweiterungen for the same person are created before their events are processed.
+        const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
+            id: person.id,
+            vorname: person.vorname,
+            familienname: person.familienname,
+        });
+        keepAlive?.();
+        if (!personResult.ok) {
+            return personResult;
         }
 
         for (const kontext of newKontexte) {
@@ -463,7 +461,6 @@ export class SchulconnexPushHandler {
         const creationResult: Result<void, DomainError> = await this.handleCreation(
             event,
             kontexteToUpsert,
-            hadRelevantKontexte,
             registry,
             keepAlive,
         );
@@ -508,7 +505,6 @@ export class SchulconnexPushHandler {
     private async handleCreation(
         event: PersonenkontextUpdatedEvent,
         kontexteToUpsert: PersonenkontextEventKontextData[],
-        hadRelevantKontexte: boolean,
         registry: SchulconnexPushRegistry<true>,
         keepAlive?: KeepAliveFn,
     ): Promise<Result<void, DomainError>> {
@@ -552,18 +548,18 @@ export class SchulconnexPushHandler {
             });
         }
 
-        if (!hadRelevantKontexte) {
-            const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
-                id: event.person.id,
-                vorname: event.person.vorname,
-                familienname: event.person.familienname,
-            });
+        // Always upsert the person: relevant kontexte from the event do not prove the person was already pushed,
+        // e.g. when a Rollenerweiterung and a new kontext are processed in quick succession.
+        const personResult: Result<void, DomainError> = await this.adapter.upsertPerson(registry, {
+            id: event.person.id,
+            vorname: event.person.vorname,
+            familienname: event.person.familienname,
+        });
 
-            keepAlive?.();
+        keepAlive?.();
 
-            if (!personResult.ok) {
-                return personResult;
-            }
+        if (!personResult.ok) {
+            return personResult;
         }
 
         for (const pushKontext of pushKontexte) {

@@ -612,7 +612,7 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
             });
 
-            it('should only push new contexts without recreating a person with existing access', async () => {
+            it('should upsert the person again and only push new contexts for a person with existing access', async () => {
                 const event: PersonenkontextUpdatedEvent = createPersonenkontextUpdateEvent(
                     person,
                     [newKontext],
@@ -623,7 +623,11 @@ describe('SchulconnexPushHandler', () => {
                 const result: Result<void, DomainError> = await sut.handlePersonenkontextUpdatedEvent(event);
 
                 expect(result).toEqual(Ok());
-                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    expect.objectContaining({ id: person.id }),
+                );
+                expect(adapterMock.upsertPerson).toHaveBeenCalledBefore(adapterMock.upsertPersonenkontext);
                 expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
                     registry,
                     expectedPushKontext,
@@ -1094,7 +1098,7 @@ describe('SchulconnexPushHandler', () => {
                 expect(keepAlive).toHaveBeenCalledTimes(2);
             });
 
-            it('should only push the newly authorized kontext when access already exists', async () => {
+            it('should upsert the person again and only push the newly authorized kontext when access already exists', async () => {
                 personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
                     otherKontext,
                     extendedKontext,
@@ -1104,7 +1108,11 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungCreatedPersonkontextEvent(createCreatedEvent());
 
                 expectOkResult(result);
-                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    expect.objectContaining({ id: person.id }),
+                );
+                expect(adapterMock.upsertPerson).toHaveBeenCalledBefore(adapterMock.upsertPersonenkontext);
                 expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
                     registry,
                     createPushKontextDto(extendedKontext, userLocks, email),
