@@ -12,6 +12,7 @@ import { RolleModule } from '../rolle/rolle.module.js';
 import { AuthenticationController } from './api/authentication.controller.js';
 import { CsrfProtectionGuard } from './api/csrf-token.guard.js';
 import { KeycloakInternalController } from './api/keycloakinternal.controller.js';
+import { UserinfoController } from './api/userinfo.controller.js';
 import { AuthenticationModule } from './authentication.module.js';
 import { PersonPermissionsRepo } from './domain/person-permission.repo.js';
 import { InternalCommunicationApiKeyStrategy } from './passport/internalcommunicationapikey.strategy.js';
@@ -49,7 +50,7 @@ import { SessionAccessTokenMiddleware } from './services/session-access-token.mi
             useClass: CsrfProtectionGuard,
         },
     ],
-    controllers: [AuthenticationController, KeycloakInternalController],
+    controllers: [AuthenticationController, KeycloakInternalController, UserinfoController],
     exports: [OIDCClientProvider, PersonPermissionsRepo],
 })
 export class AuthenticationApiModule {}

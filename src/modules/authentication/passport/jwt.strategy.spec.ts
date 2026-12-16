@@ -9,7 +9,7 @@ import { DoFactory } from '../../../../test/utils/do-factory.js';
 import { createRequestMock } from '../../../../test/utils/http.mocks.js';
 import { PersonRepository } from '../../person/persistence/person.repository.js';
 import { KeycloakUserNotFoundError } from '../domain/keycloak-user-not-found.error.js';
-import { JwtStrategy } from './jwt.strategy.js';
+import { JwtStrategy, type AuthenticatedUser } from './jwt.strategy.js';
 
 type importType = typeof JsonWebToken;
 vi.mock<importType>(import('jsonwebtoken'), async (importOriginal: () => Promise<importType>) => {
@@ -32,9 +32,26 @@ describe('JWT Strategy', () => {
         const request: Request = createRequestMock({
             headers: { authorization: 'Bearer 12345' },
         }) as unknown as Request;
-        const sessionContent: { access_token: string } = await sut.validate(request, '');
+        const sessionContent: { access_token: string } = await sut.validate(request, {});
 
         expect(sessionContent.access_token).toEqual('12345');
+    });
+
+    it('should return sub and azp from the token payload', async () => {
+        const client: DeepMocked<BaseClient> = createOidcClientMock({
+            issuer: {
+                metadata: { jwks_uri: 'https://nowhere.example.com', issuer: 'https://anyhere.example.com' },
+            } as Issuer,
+        });
+        const personRepositoryMock: DeepMocked<PersonRepository> = createMock(PersonRepository);
+        const sut: JwtStrategy = new JwtStrategy(client, personRepositoryMock);
+        const request: Request = createRequestMock({
+            headers: { authorization: 'Bearer 12345' },
+        }) as unknown as Request;
+
+        const authenticatedUser: AuthenticatedUser = await sut.validate(request, { sub: 'subject', azp: 'client' });
+
+        expect(authenticatedUser).toEqual({ access_token: '12345', sub: 'subject', azp: 'client' });
     });
 
     it('should return empty string if no accessToken can be extracted', async () => {
@@ -48,7 +65,7 @@ describe('JWT Strategy', () => {
         const request: Request = createRequestMock({
             headers: { authorization: '' },
         }) as unknown as Request;
-        const sessionContent: { access_token: string } = await sut.validate(request, '');
+        const sessionContent: { access_token: string } = await sut.validate(request, {});
 
         expect(sessionContent.access_token).toEqual('');
     });
@@ -70,7 +87,7 @@ describe('JWT Strategy', () => {
             headers: { authorization: 'Bearer 12345' },
         }) as unknown as Request;
 
-        const sessionContent: { access_token: string } = await sut.validate(request, '');
+        const sessionContent: { access_token: string } = await sut.validate(request, {});
 
         expect(sessionContent.access_token).toEqual('12345');
         expect(personRepositoryMock.findByKeycloakUserId).toHaveBeenCalled();
@@ -93,6 +110,6 @@ describe('JWT Strategy', () => {
             headers: { authorization: 'Bearer 12345' },
         }) as unknown as Request;
 
-        await expect(sut.validate(request, '')).rejects.toThrow(KeycloakUserNotFoundError);
+        await expect(sut.validate(request, {})).rejects.toThrow(KeycloakUserNotFoundError);
     });
 });
