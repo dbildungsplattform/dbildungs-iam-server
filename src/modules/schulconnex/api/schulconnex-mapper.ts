@@ -21,6 +21,10 @@ import {
 } from './schulconnex-enums.js';
 import { type Rolle } from '../../rolle/domain/rolle.js';
 import { PersonInfoPersonNameDtoV2 } from './personinfo/v2/person-info-person-name.response.v2.js';
+import {
+    type SchulconnexPushPersonDto,
+    type SchulconnexPushPersonenkontextDto,
+} from '../push-api/adapter/domain/schulconnex-push.dto.js';
 
 export class SchulconnexMapper {
     public static mapPersonInfo(
@@ -117,5 +121,39 @@ export class SchulconnexMapper {
                   kennung: email.address,
               })
             : null;
+    }
+
+    public static mapPushPerson(person: SchulconnexPushPersonDto): PersonInfoPersonDtoV2 {
+        return new PersonInfoPersonDtoV2(
+            new PersonInfoPersonNameDtoV2({
+                vorname: person.vorname,
+                familiennamen: person.familienname,
+                familienname: person.familienname,
+            }),
+        );
+    }
+
+    public static mapPushPersonenkontext(kontext: SchulconnexPushPersonenkontextDto): PersonInfoKontextDtoV2 {
+        const erreichbarkeit: PersonInfoKontextErreichbarkeitDtoV2 | null = SchulconnexMapper.mapErreichbarkeit(
+            kontext.email,
+        );
+
+        return new PersonInfoKontextDtoV2({
+            id: kontext.id,
+            organisation: PersonenInfoKontextOrganisationDtoV2.createNew({
+                id: kontext.organisation.id,
+                kennung: kontext.organisation.kennung,
+                name: kontext.organisation.name,
+                typ:
+                    kontext.organisation.typ === OrganisationsTyp.SCHULE
+                        ? SchulconnexOrganisationTyp.SCHULE
+                        : SchulconnexOrganisationTyp.SONSTIGE,
+            }),
+            rolle: convertSPSHRollenartToSchulconnexRolle(kontext.rolle),
+            spshRolleId: kontext.rolleId,
+            erreichbarkeiten: erreichbarkeit ? [erreichbarkeit] : [],
+            personenstatus: SchulconnexMapper.mapPersonenStatus(kontext.userLocks),
+            gruppen: [],
+        });
     }
 }
