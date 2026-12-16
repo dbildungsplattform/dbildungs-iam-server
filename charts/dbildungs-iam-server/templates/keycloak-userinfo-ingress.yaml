@@ -1,0 +1,36 @@
+{{- if .Values.backend.ingress.enabled }}
+{{- $keycloakHost := .Values.keycloakExternalHostname | replace "spsh-xxx" .Release.Namespace }}
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: {{ template "common.names.name" . }}-keycloak-userinfo
+  namespace: {{ template "common.names.namespace" . }}
+  labels:
+    {{- include "common.labels" . | nindent 4 }}
+  annotations:
+    nginx.ingress.kubernetes.io/rewrite-target: /api/userinfo
+    {{- with .Values.backend.ingress.annotations }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+spec:
+  {{- if .Values.backend.ingress.tls }}
+  tls:
+  - hosts:
+      - {{ $keycloakHost }}
+  {{- if .Values.backend.ingress.tlsSecretName }}
+    secretName: {{ .Values.backend.ingress.tlsSecretName }}
+  {{- end }}
+  {{- end }}
+  ingressClassName: {{ .Values.backend.ingress.ingressClassName }}
+  rules:
+    - host: {{ $keycloakHost }}
+      http:
+        paths:
+          - path: /realms/SPSH/protocol/openid-connect/userinfo
+            pathType: Exact
+            backend:
+              service:
+                name: {{ template "common.names.name" $ }}-backend
+                port:
+                  number: {{ .Values.backend.service.ports.http }}
+{{- end }}
