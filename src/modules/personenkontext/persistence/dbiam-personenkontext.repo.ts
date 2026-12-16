@@ -52,6 +52,8 @@ export type ExternalPkData = {
     rolleId: RolleID;
     rollenart: RollenArt;
     kennung?: string;
+    organisationId?: OrganisationID;
+    organisationTyp?: OrganisationsTyp;
     serviceProvider?: ServiceProvider<true>[];
 };
 
@@ -64,7 +66,7 @@ export type KontextWithOrgaAndRolle = {
 type ExternalPkDataLoaded = Loaded<
     PersonenkontextEntity,
     'organisationId' | 'rolleId.serviceProvider.serviceProvider',
-    'organisationId.kennung' | 'rolleId.rollenart' | 'rolleId.serviceProvider',
+    'organisationId.kennung' | 'organisationId.typ' | 'rolleId.rollenart' | 'rolleId.serviceProvider',
     never
 >;
 
@@ -475,6 +477,8 @@ export class DBiamPersonenkontextRepo {
                 rolleId: pk.rolleId.unwrap().id,
                 rollenart: pk.rolleId.unwrap().rollenart,
                 kennung: pk.organisationId.unwrap().kennung,
+                organisationId: pk.organisationId.unwrap().id,
+                organisationTyp: pk.organisationId.unwrap().typ,
                 serviceProvider: serviceProviders.map((sp: ServiceProviderEntity) => mapSPEntityToAggregate(sp)),
             };
         });
