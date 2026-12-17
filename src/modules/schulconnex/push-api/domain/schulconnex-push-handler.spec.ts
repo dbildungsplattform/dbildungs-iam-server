@@ -1213,7 +1213,7 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
             });
 
-            it('should stop remaining kontext upserts when a kontext upsert fails', async () => {
+            it('should push the remaining kontexte and return the error when a kontext upsert fails', async () => {
                 const error: DomainError = new DomainErrorMock('Kontext upsert failed');
                 const secondExtendedKontext: KontextWithOrgaAndRolle = createExtendedKontext('extended-kontext-2');
                 personenkontextRepoMock.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree.mockResolvedValueOnce(
@@ -1230,8 +1230,18 @@ describe('SchulconnexPushHandler', () => {
                     await sut.handleRollenerweiterungCreatedPersonkontextEvent(createCreatedEvent());
 
                 expectErrResult(result);
-                expect(result.error).toHaveProperty('details', [error]);
-                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
+                expect(result.error).toHaveProperty('details', [
+                    new SchulconnexPushError(`Could not push all Personenkontexte for person ${person.id}`, [error]),
+                ]);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledTimes(2);
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenLastCalledWith(
+                    registry,
+                    expect.objectContaining({ id: secondExtendedKontext.personenkontext.id }),
+                );
+                expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                    expect.stringContaining(`Could not push Personenkontext ${extendedKontext.personenkontext.id}`),
+                    error,
+                );
             });
         });
 
@@ -1373,16 +1383,29 @@ describe('SchulconnexPushHandler', () => {
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 
-            it('should not delete the person when deleting a kontext fails', async () => {
+            it('should delete the remaining kontexte but not the person when deleting a kontext fails', async () => {
                 const error: DomainError = new DomainErrorMock('Kontext deletion failed');
                 personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([]);
                 adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(error));
 
-                const result: Result<void, DomainError> =
-                    await sut.handleRollenerweiterungDeletedPersonkontextEvent(createDeletedEvent());
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedPersonkontextEvent(
+                    createDeletedEvent(['captured-kontext']),
+                );
 
                 expectErrResult(result);
-                expect(result.error).toHaveProperty('details', [error]);
+                expect(result.error).toHaveProperty('details', [
+                    new SchulconnexPushError(`Could not delete all Personenkontexte for person ${person.id}`, [error]),
+                ]);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledTimes(2);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenLastCalledWith(
+                    registry,
+                    person.id,
+                    extendedKontext.personenkontext.id,
+                );
+                expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                    expect.stringContaining('Could not delete Personenkontext captured-kontext'),
+                    error,
+                );
                 expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 
