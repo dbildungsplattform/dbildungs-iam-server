@@ -83,6 +83,8 @@ export class PersonDeleteService {
                                         orgaId: personenKontext.organisationId,
                                         rolle: rolle.rollenart,
                                         orgaKennung: orgaKennung,
+                                        // Consumers like the Schulconnex push must be able to skip Klasse kontexte
+                                        orgaTyp: organisation?.typ,
                                         // The itslearning event listener doesn't care about removed kontexte, only the current kontexte.
                                         // Instead of querying the DB for all relevant organisations, we just set a default value.
                                         isItslearningOrga: false,

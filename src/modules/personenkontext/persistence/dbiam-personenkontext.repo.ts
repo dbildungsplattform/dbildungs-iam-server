@@ -14,6 +14,7 @@ import {
     ServiceProviderID,
 } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { PermittedOrgas } from '../../authentication/domain/person-permissions.js';
 import { Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationEntity } from '../../organisation/persistence/organisation.entity.js';
@@ -787,6 +788,32 @@ export class DBiamPersonenkontextRepo {
 
         const rows: { id: PersonenkontextID }[] = await this.em.execute(query, [organisationId, rolleId, personId]);
         return rows.map((row: { id: PersonenkontextID }) => row.id);
+    }
+
+    /**
+     * All non-Klasse kontexte holding the rolle at the organisation or any organisation below it, grouped by person.
+     * Used to capture the persons and kontexte a Rollenerweiterung applies to before it is deleted.
+     */
+    public async findNonKlassenKontexteWithRolleInOrganisationTreeByPerson(
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+    ): Promise<RollenerweiterungAffectedPerson[]> {
+        const query: string = `
+            ${NON_KLASSEN_KONTEXTE_WITH_ROLLE_IN_ORGANISATION_TREE_SQL}
+            SELECT pk.person_id AS person_id, array_agg(pk.id ORDER BY pk.id) AS kontext_ids
+            FROM kontexte pk
+            GROUP BY pk.person_id
+            ORDER BY pk.person_id
+        `;
+
+        const rows: { person_id: PersonID; kontext_ids: PersonenkontextID[] }[] = await this.em.execute(query, [
+            organisationId,
+            rolleId,
+        ]);
+        return rows.map((row: { person_id: PersonID; kontext_ids: PersonenkontextID[] }) => ({
+            personId: row.person_id,
+            kontextIds: row.kontext_ids,
+        }));
     }
 
     public async findByPersonAndServiceProviderWithOrgaAndRolle(

@@ -17,7 +17,10 @@ import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../shared
 import { RollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-created-personkontext.event.js';
 import { RollenerweiterungCreatedEvent } from '../../../shared/events/rollenerweiterung-created.event.js';
 import { RollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/rollenerweiterung-deleted-personkontext.event.js';
-import { RollenerweiterungDeletedEvent } from '../../../shared/events/rollenerweiterung-deleted.event.js';
+import {
+    type RollenerweiterungAffectedPerson,
+    RollenerweiterungDeletedEvent,
+} from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { type PersonID } from '../../../shared/types/aggregate-ids.types.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 import {
@@ -119,6 +122,89 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
                 organisationId,
                 rolleId,
                 serviceProviderId,
+            });
+        });
+        describe('with persons captured before the deletion', () => {
+            it('should publish captured persons with their kontext IDs and skip them in the current state', async () => {
+                const captured: RollenerweiterungAffectedPerson[] = [
+                    { personId: 'captured-person', kontextIds: ['deleted-kontext', 'existing-kontext'] },
+                ];
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    ['captured-person', 'new-person'],
+                );
+                const keepAlive: Mock<() => void> = vi.fn();
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(
+                    new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, captured),
+                    keepAlive,
+                );
+
+                expect(result).toEqual(Ok());
+                const capturedPairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultipleOrFail.mock.calls[0]![0];
+                expect(capturedPairs).toHaveLength(1);
+                expect(capturedPairs[0]!.legacyEvent).toMatchObject({
+                    personId: 'captured-person',
+                    kontextIds: ['deleted-kontext', 'existing-kontext'],
+                });
+                expect(capturedPairs[0]!.kafkaEvent).toMatchObject({
+                    personId: 'captured-person',
+                    kontextIds: ['deleted-kontext', 'existing-kontext'],
+                });
+                const currentPairs: LegacyKafkaEventPair[] = eventServiceMock.publishMultipleOrFail.mock.calls[1]![0];
+                expect(currentPairs).toHaveLength(1);
+                expect(currentPairs[0]!.legacyEvent).toMatchObject({ personId: 'new-person', kontextIds: undefined });
+                expect(keepAlive).toHaveBeenCalledTimes(2);
+            });
+
+            it('should publish captured persons in batches', async () => {
+                const captured: RollenerweiterungAffectedPerson[] = createPersonIds(
+                    ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE + 1,
+                ).map((personId: PersonID) => ({ personId, kontextIds: [faker.string.uuid()] }));
+                personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    [],
+                );
+
+                await sut.handleRollenerweiterungDeletedEvent(
+                    new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, captured),
+                );
+
+                expect(eventServiceMock.publishMultipleOrFail.mock.calls[0]![0]).toHaveLength(
+                    ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,
+                );
+                expect(eventServiceMock.publishMultipleOrFail.mock.calls[1]![0]).toHaveLength(1);
+            });
+
+            it('should return the error without loading the current state when publishing captured persons fails', async () => {
+                const error: DomainError = new KafkaPublishError('publish failed');
+                eventServiceMock.publishMultipleOrFail.mockResolvedValueOnce(Err(error));
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedEvent(
+                    new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, [
+                        { personId: 'captured-person', kontextIds: ['kontext'] },
+                    ]),
+                );
+
+                expect(result).toEqual(Err(error));
+                expect(
+                    personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+                ).not.toHaveBeenCalled();
+            });
+
+            it('should stop before publishing captured persons when the handler was aborted', async () => {
+                const controller: AbortController = new AbortController();
+                controller.abort(new Error('aborted'));
+
+                await expect(
+                    sut.handleRollenerweiterungDeletedEvent(
+                        new RollenerweiterungDeletedEvent(organisationId, rolleId, serviceProviderId, [
+                            { personId: 'captured-person', kontextIds: ['kontext'] },
+                        ]),
+                        undefined,
+                        controller.signal,
+                    ),
+                ).rejects.toThrow('aborted');
+
+                expect(eventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
             });
         });
     });

@@ -12,6 +12,7 @@ import { createPersonPermissionsMock } from '../../../../test/utils/index.js';
 import { PersonDeleteRolleNotFoundError } from './person-delete-rolle-not-found.error.js';
 import { RollenerweiterungRepo } from '../../rolle/repo/rollenerweiterung.repo.js';
 import { type Rolle } from '../../rolle/domain/rolle.js';
+import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 
 describe('PersonDeleteService', () => {
     let module: TestingModule;
@@ -122,6 +123,27 @@ describe('PersonDeleteService', () => {
                     'Error while loading Kontexts of person to delete',
                     new Error('reason'),
                 );
+            });
+        });
+
+        describe('when a personenkontext belongs to a Klasse', () => {
+            it('should pass the organisation type as removed kontext data', async () => {
+                const personId: string = faker.string.uuid();
+                const personenkontextMock: Personenkontext<true> = DoFactory.createPersonenkontext(true, {
+                    id: 'klassen-kontext',
+                });
+                personenkontextMock.getRolle = vi.fn().mockResolvedValueOnce(DoFactory.createRolle(true));
+                personenkontextMock.getOrganisation = vi
+                    .fn()
+                    .mockResolvedValueOnce(DoFactory.createOrganisation(true, { typ: OrganisationsTyp.KLASSE }));
+                personenkontextRepoMock.findByPerson.mockResolvedValueOnce([personenkontextMock]);
+                personRepositoryMock.deletePerson.mockResolvedValueOnce({ ok: true, value: undefined });
+
+                await sut.deletePerson(personId, createPersonPermissionsMock());
+
+                expect(personRepositoryMock.deletePerson).toHaveBeenCalledWith(personId, expect.anything(), [
+                    expect.objectContaining({ id: 'klassen-kontext', orgaTyp: OrganisationsTyp.KLASSE }),
+                ]);
             });
         });
 

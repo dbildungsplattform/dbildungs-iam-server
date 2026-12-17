@@ -1,5 +1,6 @@
 import {
     type OrganisationID,
+    type PersonenkontextID,
     type PersonID,
     type RolleID,
     type ServiceProviderID,
@@ -15,6 +16,11 @@ export class RollenerweiterungDeletedPersonkontextEvent extends BaseEvent {
         public organisationId: OrganisationID,
         public rolleId: RolleID,
         public serviceProviderId: ServiceProviderID,
+        /**
+         * The person's kontexte the Rollenerweiterung applied to before it was deleted, if known.
+         * They are deleted downstream even if they no longer exist locally.
+         */
+        public kontextIds?: PersonenkontextID[],
     ) {
         super();
     }

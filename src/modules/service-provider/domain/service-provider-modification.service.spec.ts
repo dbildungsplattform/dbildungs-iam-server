@@ -10,6 +10,8 @@ import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { type Rollenerweiterung } from '../../rolle/domain/rollenerweiterung.js';
 import { RolleRepo } from '../../rolle/repo/rolle.repo.js';
 import { RollenerweiterungRepo } from '../../rolle/repo/rollenerweiterung.repo.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { ServiceProviderInternalRepo } from '../repo/service-provider.internal.repo.js';
 import { ServiceProviderPropertyPermissions, ServiceProviderRepo } from '../repo/service-provider.repo.js';
 import { InvalidLogoCombinationError } from './errors/invalid-logo-combination.error.js';
@@ -24,6 +26,7 @@ describe('ServiceProviderModificationService', () => {
     let rolleRepoMock: DeepMocked<RolleRepo>;
     let rollenerweiterungRepoMock: DeepMocked<RollenerweiterungRepo>;
     let eventServiceMock: DeepMocked<EventRoutingLegacyKafkaService>;
+    let personenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
 
     beforeEach(() => {
         serviceProviderRepoMock = createMock(ServiceProviderRepo);
@@ -31,7 +34,9 @@ describe('ServiceProviderModificationService', () => {
         rolleRepoMock = createMock(RolleRepo);
         rollenerweiterungRepoMock = createMock(RollenerweiterungRepo);
         eventServiceMock = createMock(EventRoutingLegacyKafkaService);
+        personenkontextRepoMock = createMock(DBiamPersonenkontextRepo);
         rollenerweiterungRepoMock.findByServiceProviderIdAndRollenarten.mockResolvedValue([]);
+        personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson.mockResolvedValue([]);
 
         sut = new ServiceProviderModificationService(
             serviceProviderRepoMock,
@@ -39,6 +44,7 @@ describe('ServiceProviderModificationService', () => {
             rolleRepoMock,
             rollenerweiterungRepoMock,
             eventServiceMock,
+            personenkontextRepoMock,
         );
     });
 
@@ -200,6 +206,13 @@ describe('ServiceProviderModificationService', () => {
             );
             serviceProviderRepoMock.findById.mockResolvedValueOnce(existingProvider);
             rollenerweiterungRepoMock.findByServiceProviderIdAndRollenarten.mockResolvedValueOnce(affected);
+            const affectedPersonen: RollenerweiterungAffectedPerson[][] = [
+                [{ personId: 'person-1', kontextIds: ['kontext-1'] }],
+                [{ personId: 'person-2', kontextIds: ['kontext-2', 'kontext-3'] }],
+            ];
+            personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson
+                .mockResolvedValueOnce(affectedPersonen[0]!)
+                .mockResolvedValueOnce(affectedPersonen[1]!);
             rollenerweiterungRepoMock.deleteByServiceProviderIdAndRollenartenForSPUpdate.mockResolvedValueOnce(
                 Ok(null),
             );
@@ -210,6 +223,9 @@ describe('ServiceProviderModificationService', () => {
             );
 
             expectOkResult(result);
+            expect(
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson,
+            ).toHaveBeenCalledBefore(rollenerweiterungRepoMock.deleteByServiceProviderIdAndRollenartenForSPUpdate);
             expect(eventServiceMock.publishMultiple).toHaveBeenCalledTimes(1);
             const [pairs]: [{ legacyEvent: unknown; kafkaEvent: unknown }[]] = eventServiceMock.publishMultiple.mock
                 .calls[0] as [{ legacyEvent: unknown; kafkaEvent: unknown }[]];
@@ -220,6 +236,7 @@ describe('ServiceProviderModificationService', () => {
                         organisationId: rollenerweiterung.organisationId,
                         rolleId: rollenerweiterung.rolleId,
                         serviceProviderId: rollenerweiterung.serviceProviderId,
+                        affectedPersonen: affectedPersonen[index],
                     }),
                 );
                 expect(pairs[index]?.kafkaEvent).toEqual(
@@ -227,6 +244,7 @@ describe('ServiceProviderModificationService', () => {
                         organisationId: rollenerweiterung.organisationId,
                         rolleId: rollenerweiterung.rolleId,
                         serviceProviderId: rollenerweiterung.serviceProviderId,
+                        affectedPersonen: affectedPersonen[index],
                     }),
                 );
             }

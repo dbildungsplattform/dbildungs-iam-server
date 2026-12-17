@@ -1,4 +1,5 @@
 import { faker } from '@faker-js/faker';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { Collection, EntityManager, type EntityName, MikroORM } from '@mikro-orm/core';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type Mock, vi } from 'vitest';
@@ -1283,6 +1284,52 @@ describe('dbiam Personenkontext Repo', () => {
                 );
 
                 expect(kontextIds.sort()).toEqual([atSchool.id, atSubSubOrga.id].sort());
+            });
+        });
+
+        describe('findNonKlassenKontexteWithRolleInOrganisationTreeByPerson', () => {
+            it('should return the non-Klasse kontexte with the rolle at the organisation or below it, grouped by person', async () => {
+                const tree: Tree = await createTree();
+                const otherRolle: Rolle<true> = await createRolle();
+                const person: Person<true> = await createPerson();
+                const otherPerson: Person<true> = await createPerson();
+                const onlyInKlasse: Person<true> = await createPerson();
+                const atSchool: Personenkontext<true> = await createKontext(person.id, tree.school.id, tree.rolle.id);
+                const atSubSubOrga: Personenkontext<true> = await createKontext(
+                    person.id,
+                    tree.subSubOrga.id,
+                    tree.rolle.id,
+                );
+                const otherAtSubSchool: Personenkontext<true> = await createKontext(
+                    otherPerson.id,
+                    tree.subSchool.id,
+                    tree.rolle.id,
+                );
+                await createKontext(person.id, tree.klasse.id, tree.rolle.id);
+                await createKontext(onlyInKlasse.id, tree.klasse.id, tree.rolle.id);
+                await createKontext(person.id, tree.unrelatedSchool.id, tree.rolle.id);
+                await createKontext(otherPerson.id, tree.school.id, otherRolle.id);
+
+                const affected: RollenerweiterungAffectedPerson[] =
+                    await sut.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson(tree.school.id, tree.rolle.id);
+
+                expect(affected).toEqual(
+                    [
+                        { personId: person.id, kontextIds: [atSchool.id, atSubSubOrga.id].sort() },
+                        { personId: otherPerson.id, kontextIds: [otherAtSubSchool.id] },
+                    ].sort((a: RollenerweiterungAffectedPerson, b: RollenerweiterungAffectedPerson) =>
+                        a.personId.localeCompare(b.personId),
+                    ),
+                );
+            });
+
+            it('should return an empty array when no person holds the rolle in the tree', async () => {
+                const tree: Tree = await createTree();
+
+                const affected: RollenerweiterungAffectedPerson[] =
+                    await sut.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson(tree.school.id, tree.rolle.id);
+
+                expect(affected).toEqual([]);
             });
         });
     });

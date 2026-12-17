@@ -1031,12 +1031,13 @@ describe('SchulconnexPushHandler', () => {
             );
         }
 
-        function createDeletedEvent(): RollenerweiterungDeletedPersonkontextEvent {
+        function createDeletedEvent(kontextIds?: PersonenkontextID[]): RollenerweiterungDeletedPersonkontextEvent {
             return new RollenerweiterungDeletedPersonkontextEvent(
                 person.id,
                 organisationId,
                 rolleId,
                 registry.serviceProviderId,
+                kontextIds,
             );
         }
 
@@ -1268,6 +1269,43 @@ describe('SchulconnexPushHandler', () => {
                     adapterMock.deletePerson.mock.invocationCallOrder[0]!,
                 );
                 expect(keepAlive).toHaveBeenCalledTimes(2);
+            });
+
+            it('should delete captured kontexte which no longer exist locally, then the person', async () => {
+                personenkontextRepoMock.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    [],
+                );
+                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([]);
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedPersonkontextEvent(
+                    createDeletedEvent(['already-deleted-kontext']),
+                );
+
+                expectOkResult(result);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    person.id,
+                    'already-deleted-kontext',
+                );
+                expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, person.id);
+            });
+
+            it('should combine captured and current kontexte and keep those still authorized', async () => {
+                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                    extendedKontext,
+                ]);
+
+                const result: Result<void, DomainError> = await sut.handleRollenerweiterungDeletedPersonkontextEvent(
+                    createDeletedEvent(['already-deleted-kontext', extendedKontext.personenkontext.id]),
+                );
+
+                expectOkResult(result);
+                expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    person.id,
+                    'already-deleted-kontext',
+                );
+                expect(adapterMock.deletePerson).not.toHaveBeenCalled();
             });
 
             it('should only delete the kontext when access through another kontext remains', async () => {

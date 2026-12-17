@@ -204,6 +204,8 @@ export class SchulconnexPushHandler {
                 logPrefix,
                 (registry: SchulconnexPushRegistry<true>, affectedIds: Set<PersonenkontextID>) =>
                     this.pushRollenerweiterungDeleted(event, registry, affectedIds, keepAlive),
+                // Captured before the deletion: also covers kontexte deleted before this event is processed
+                event.kontextIds,
             ),
         );
     }
@@ -215,6 +217,7 @@ export class SchulconnexPushHandler {
             registry: SchulconnexPushRegistry<true>,
             affectedIds: Set<PersonenkontextID>,
         ) => Promise<Result<void, DomainError>>,
+        capturedKontextIds: PersonenkontextID[] = [],
     ): Promise<Result<void, DomainError>> {
         const registries: SchulconnexPushRegistry<true>[] = (await this.registryRepo.findAll()).filter(
             (registry: SchulconnexPushRegistry<true>) => registry.serviceProviderId === event.serviceProviderId,
@@ -225,13 +228,14 @@ export class SchulconnexPushHandler {
         }
 
         // Like the access check, a Rollenerweiterung applies to its organisation and all organisations below it
-        const affectedIds: Set<PersonenkontextID> = new Set(
-            await this.personenkontextRepo.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree(
+        const affectedIds: Set<PersonenkontextID> = new Set([
+            ...capturedKontextIds,
+            ...(await this.personenkontextRepo.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree(
                 event.personId,
                 event.organisationId,
                 event.rolleId,
-            ),
-        );
+            )),
+        ]);
 
         const results: PromiseSettledResult<Result<void, DomainError>>[] = await Promise.allSettled(
             registries.map((registry: SchulconnexPushRegistry<true>) => push(registry, affectedIds)),
@@ -291,6 +295,8 @@ export class SchulconnexPushHandler {
             return personResult;
         }
 
+        // A failing kontext must not keep the remaining kontexte from being pushed
+        const errors: DomainError[] = [];
         for (const kontext of newKontexte) {
             // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.upsertPersonenkontext(
@@ -299,15 +305,22 @@ export class SchulconnexPushHandler {
             );
             keepAlive?.();
             if (!result.ok) {
-                return result;
+                errors.push(result.error);
+                this.logger.logUnknownAsError(
+                    `[EventID: ${event.eventID}] Could not push Personenkontext ${kontext.personenkontext.id} for person ${event.personId}`,
+                    result.error,
+                );
             }
         }
 
-        return Ok();
+        return errors.length > 0
+            ? Err(new SchulconnexPushError(`Could not push all Personenkontexte for person ${event.personId}`, errors))
+            : Ok();
     }
 
     /**
      * The Rollenerweiterung is already deleted, so all still authorized kontexte are the remaining access.
+     * Affected kontexte which are no longer authorized are deleted, even if they no longer exist locally.
      */
     private async pushRollenerweiterungDeleted(
         event: RollenerweiterungDeletedPersonkontextEvent,
@@ -333,6 +346,8 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
+        // A failing kontext must not keep the remaining kontexte from being deleted
+        const errors: DomainError[] = [];
         for (const kontextId of removedIds) {
             // eslint-disable-next-line no-await-in-loop
             const result: Result<void, DomainError> = await this.adapter.deletePersonenkontext(
@@ -342,8 +357,19 @@ export class SchulconnexPushHandler {
             );
             keepAlive?.();
             if (!result.ok) {
-                return result;
+                errors.push(result.error);
+                this.logger.logUnknownAsError(
+                    `[EventID: ${event.eventID}] Could not delete Personenkontext ${kontextId} for person ${event.personId}`,
+                    result.error,
+                );
             }
+        }
+
+        // The person is kept while a kontext deletion failed, so the retry can still delete the kontext first
+        if (errors.length > 0) {
+            return Err(
+                new SchulconnexPushError(`Could not delete all Personenkontexte for person ${event.personId}`, errors),
+            );
         }
 
         if (remainingKontexte.length === 0) {
