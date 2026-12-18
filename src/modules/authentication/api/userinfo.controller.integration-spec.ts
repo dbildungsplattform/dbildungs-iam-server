@@ -11,11 +11,11 @@ import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.j
 import { type Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationExternalReadRepo } from '../../organisation/persistence/organisation-external-read.repo.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonExternalDataRepo } from '../../person/persistence/person-external-data.repo.js';
+import { PersonExternalReadRepo } from '../../person/persistence/person-external-read.repo.js';
 import {
     type ExternalPkData,
-    PersonenkontextExternalDataRepo,
-} from '../../personenkontext/persistence/personenkontext-external-data.repo.js';
+    PersonenkontextExternalReadRepo,
+} from '../../personenkontext/persistence/personenkontext-external-read.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { UserExternaldataService } from '../domain/user-externaldata.service.js';
@@ -25,8 +25,8 @@ import { UserinfoController } from './userinfo.controller.js';
 describe('UserinfoController', () => {
     let module: TestingModule;
     let sut: UserinfoController;
-    let personRepoMock: DeepMocked<PersonExternalDataRepo>;
-    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalDataRepo>;
+    let personRepoMock: DeepMocked<PersonExternalReadRepo>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalReadRepo>;
     let organisationRepoMock: DeepMocked<OrganisationExternalReadRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
     let cacheManagerMock: { get: ReturnType<typeof vi.fn>; set: ReturnType<typeof vi.fn> };
@@ -36,8 +36,8 @@ describe('UserinfoController', () => {
             providers: [
                 UserinfoController,
                 UserExternaldataService,
-                { provide: PersonExternalDataRepo, useValue: createMock(PersonExternalDataRepo) },
-                { provide: PersonenkontextExternalDataRepo, useValue: createMock(PersonenkontextExternalDataRepo) },
+                { provide: PersonExternalReadRepo, useValue: createMock(PersonExternalReadRepo) },
+                { provide: PersonenkontextExternalReadRepo, useValue: createMock(PersonenkontextExternalReadRepo) },
                 { provide: OrganisationExternalReadRepo, useValue: createMock(OrganisationExternalReadRepo) },
                 { provide: EmailResolverService, useValue: createMock(EmailResolverService) },
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
@@ -45,8 +45,8 @@ describe('UserinfoController', () => {
         }).compile();
 
         sut = module.get(UserinfoController);
-        personRepoMock = module.get(PersonExternalDataRepo);
-        personenkontextRepoMock = module.get(PersonenkontextExternalDataRepo);
+        personRepoMock = module.get(PersonExternalReadRepo);
+        personenkontextRepoMock = module.get(PersonenkontextExternalReadRepo);
         organisationRepoMock = module.get(OrganisationExternalReadRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
         cacheManagerMock = module.get(CACHE_MANAGER);
