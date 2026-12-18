@@ -1884,4 +1884,690 @@ describe('dbiam Personenkontext Repo', () => {
             expect(result[0]?.serviceProvider.logoMimeType).toBeUndefined();
         });
     });
+
+    describe('findKontextIdsByPersonAndServiceProviderErweiterung', () => {
+        it('should return empty set when no rollenerweiterung exists', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result).toEqual(new Set<PersonenkontextID>());
+        });
+
+        it('should return context IDs assigned through a rollenerweiterung', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            const personenkontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result.size).toBe(1);
+            expect(result.has(personenkontext.id)).toBe(true);
+        });
+
+        it('should not return contexts assigned through another serviceprovider', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceproviderA: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const serviceproviderB: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                    serviceProviderId: serviceproviderA.id,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceproviderB.id,
+            );
+
+            expect(result).toEqual(new Set<PersonenkontextID>());
+        });
+
+        it('should not return contexts assigned through another rolle', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolleA: Rolle<true> = await createRolle();
+            const rolleB: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolleA.id,
+                    organisationId: organisation.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolleB.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result).toEqual(new Set<PersonenkontextID>());
+        });
+
+        it('should only return contexts belonging to the requested person', async (): Promise<void> => {
+            const personA: Person<true> = await createPerson();
+            const personB: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            const kontextA: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personA.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const kontextB: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personB.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                personA.id,
+                serviceprovider.id,
+            );
+
+            expect(result.size).toBe(1);
+            expect(result.has(kontextA.id)).toBe(true);
+            expect(result.has(kontextB.id)).toBe(false);
+        });
+
+        it('should return contexts from organisations below the rollenerweiterung organisation', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+
+            const school: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+
+            const subSchool: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                school.id,
+                OrganisationsTyp.SCHULE,
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: school.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            const personenkontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: subSchool.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result.size).toBe(1);
+            expect(result.has(personenkontext.id)).toBe(true);
+        });
+
+        it('should not return klassenkontexte', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+
+            const school: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+
+            const klasse: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                school.id,
+                OrganisationsTyp.KLASSE,
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: school.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            const schulKontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: school.id,
+                }),
+            );
+
+            const klassenKontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: klasse.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result.size).toBe(1);
+            expect(result.has(schulKontext.id)).toBe(true);
+            expect(result.has(klassenKontext.id)).toBe(false);
+        });
+
+        it('should return context IDs only once when multiple rollenerweiterungen match', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const serviceprovider: ServiceProvider<true> = await createAndPersistServiceProvider(em);
+            const rolle: Rolle<true> = await createRolle();
+
+            const school: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                undefined,
+                OrganisationsTyp.SCHULE,
+            );
+
+            const subSchool: OrganisationEntity = await createAndPersistOrganisation(
+                em,
+                school.id,
+                OrganisationsTyp.SCHULE,
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: school.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            await rollenerweiterungRepo.create(
+                DoFactory.createRollenerweiterung(false, {
+                    rolleId: rolle.id,
+                    organisationId: subSchool.id,
+                    serviceProviderId: serviceprovider.id,
+                }),
+            );
+
+            const personenkontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: subSchool.id,
+                }),
+            );
+
+            const result: Set<PersonenkontextID> = await sut.findKontextIdsByPersonAndServiceProviderErweiterung(
+                person.id,
+                serviceprovider.id,
+            );
+
+            expect(result.size).toBe(1);
+            expect(result.has(personenkontext.id)).toBe(true);
+        });
+    });
+
+    describe('findPersonIdsByRolleWithoutKlassePaginated', () => {
+        it('should return empty array when no contexts exist', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 10);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return empty array when no contexts exist after the cursor', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+            const afterPersonId: PersonID = faker.string.uuid();
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(
+                rolle.id,
+                10,
+                afterPersonId,
+            );
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return person IDs with contexts for the specified role', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 10);
+
+            expect(result).toEqual([person.id]);
+        });
+
+        it('should not return duplicate person IDs when person has multiple contexts', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisationA: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            const organisationB: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisationA.id,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisationB.id,
+                }),
+            );
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 10);
+
+            expect(result).toEqual([person.id]);
+        });
+
+        it('should exclude contexts belonging to a klasse', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.KLASSE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 10);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should only return persons assigned to the specified role', async (): Promise<void> => {
+            const personA: Person<true> = await createPerson();
+            const personB: Person<true> = await createPerson();
+            const rolleA: Rolle<true> = await createRolle();
+            const rolleB: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personA.id,
+                    rolleId: rolleA.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personB.id,
+                    rolleId: rolleB.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolleA.id, 10);
+
+            expect(result).toEqual([personA.id]);
+            expect(result).not.toContain(personB.id);
+        });
+
+        it('should respect the pagination limit', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            const persons: Person<true>[] = await Promise.all([createPerson(), createPerson(), createPerson()]);
+
+            for (const person of persons) {
+                // eslint-disable-next-line no-await-in-loop
+                await personenkontextRepoInternal.save(
+                    createPersonenkontext(false, {
+                        personId: person.id,
+                        rolleId: rolle.id,
+                        organisationId: organisation.id,
+                    }),
+                );
+            }
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 2);
+
+            expect(result).toHaveLength(2);
+            expect(
+                result.every((personId: PersonID): boolean =>
+                    persons.some((person: Person<true>): boolean => person.id === personId),
+                ),
+            ).toBe(true);
+        });
+
+        it('should return the next page using the last person ID as cursor', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            const persons: Person<true>[] = await Promise.all([createPerson(), createPerson(), createPerson()]);
+
+            for (const person of persons) {
+                // eslint-disable-next-line no-await-in-loop
+                await personenkontextRepoInternal.save(
+                    createPersonenkontext(false, {
+                        personId: person.id,
+                        rolleId: rolle.id,
+                        organisationId: organisation.id,
+                    }),
+                );
+            }
+
+            const firstPage: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(rolle.id, 2);
+
+            const secondPage: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(
+                rolle.id,
+                2,
+                firstPage[firstPage.length - 1],
+            );
+
+            const allPersonIds: PersonID[] = [...firstPage, ...secondPage];
+
+            expect(firstPage).toHaveLength(2);
+            expect(secondPage).toHaveLength(1);
+            expect(new Set(allPersonIds).size).toBe(3);
+            expect(allPersonIds).toEqual([...allPersonIds].sort());
+        });
+    });
+
+    describe('findByRolleAndPersonIdsWithoutKlasse', () => {
+        it('should return empty array when person IDs are empty', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolle.id, []);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return contexts for the specified role and persons', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            const personenkontext: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolle.id, [
+                person.id,
+            ]);
+
+            expect(result).toHaveLength(1);
+            expect(result[0]?.id).toBe(personenkontext.id);
+            expect(result[0]?.personId).toBe(person.id);
+            expect(result[0]?.rolleId).toBe(rolle.id);
+        });
+
+        it('should exclude contexts belonging to a klasse', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.KLASSE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolle.id, [
+                person.id,
+            ]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should not return contexts belonging to another role', async (): Promise<void> => {
+            const person: Person<true> = await createPerson();
+            const rolleA: Rolle<true> = await createRolle();
+            const rolleB: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: person.id,
+                    rolleId: rolleB.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolleA.id, [
+                person.id,
+            ]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should not return contexts belonging to another person', async (): Promise<void> => {
+            const personA: Person<true> = await createPerson();
+            const personB: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personB.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolle.id, [
+                personA.id,
+            ]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return all matching contexts for multiple persons', async (): Promise<void> => {
+            const personA: Person<true> = await createPerson();
+            const personB: Person<true> = await createPerson();
+            const rolle: Rolle<true> = await createRolle();
+
+            const organisation: Organisation<true> = await organisationRepository.save(
+                DoFactory.createOrganisation(false, {
+                    typ: OrganisationsTyp.SCHULE,
+                }),
+            );
+
+            const kontextA: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personA.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const kontextB: Personenkontext<true> = await personenkontextRepoInternal.save(
+                createPersonenkontext(false, {
+                    personId: personB.id,
+                    rolleId: rolle.id,
+                    organisationId: organisation.id,
+                }),
+            );
+
+            const result: Personenkontext<true>[] = await sut.findByRolleAndPersonIdsWithoutKlasse(rolle.id, [
+                personA.id,
+                personB.id,
+            ]);
+
+            const resultIds: PersonenkontextID[] = result.map(
+                (kontext: Personenkontext<true>): PersonenkontextID => kontext.id,
+            );
+
+            expect(result).toHaveLength(2);
+            expect(resultIds).toContain(kontextA.id);
+            expect(resultIds).toContain(kontextB.id);
+        });
+    });
 });
