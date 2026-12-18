@@ -2,6 +2,7 @@
 import { EntityManager } from '@mikro-orm/core';
 import { EnsureRequestContext } from '@mikro-orm/decorators/legacy';
 import { Injectable } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 
 import { EventHandler } from '../../../core/eventbus/decorators/event-handler.decorator.js';
 import { KafkaEventHandler } from '../../../core/eventbus/decorators/kafka-event-handler.decorator.js';
@@ -10,6 +11,8 @@ import {
     LegacyKafkaEventPair,
 } from '../../../core/eventbus/services/event-routing-legacy-kafka.service.js';
 import { ClassLogger } from '../../../core/logging/class-logger.js';
+import { SchulconnexConfig } from '../../../shared/config/schulconnex.config.js';
+import { ServerConfig } from '../../../shared/config/server.config.js';
 import { KafkaRollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-created-personkontext.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka-rollenerweiterung-created.event.js';
 import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted-personkontext.event.js';
@@ -26,8 +29,6 @@ import { DomainError } from '../../../shared/error/domain.error.js';
 import { Ok } from '../../../shared/util/result.js';
 import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
 
-export const ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: number = 1000;
-
 type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungDeletedEvent;
 
 /**
@@ -36,12 +37,18 @@ type RollenerweiterungEvent = RollenerweiterungCreatedEvent | RollenerweiterungD
  */
 @Injectable()
 export class RollenerweiterungPersonkontextEventFanOutHandler {
+    private readonly batchSize: number;
+
     public constructor(
         private readonly logger: ClassLogger,
         private readonly personenkontextRepo: DBiamPersonenkontextRepo,
         private readonly eventService: EventRoutingLegacyKafkaService,
         private readonly em: EntityManager,
-    ) {}
+        configService: ConfigService<ServerConfig>,
+    ) {
+        this.batchSize =
+            configService.getOrThrow<SchulconnexConfig>('SCHULCONNEX').PUSH_ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE;
+    }
 
     @KafkaEventHandler(KafkaRollenerweiterungCreatedEvent)
     @EventHandler(RollenerweiterungCreatedEvent)
@@ -104,12 +111,12 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
 
         const affectedPersonen: RollenerweiterungAffectedPerson[] = event.affectedPersonen ?? [];
 
-        for (let start: number = 0; start < affectedPersonen.length; start += ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE) {
+        for (let start: number = 0; start < affectedPersonen.length; start += this.batchSize) {
             signal?.throwIfAborted();
 
             const published: Result<void, DomainError> = await this.eventService.publishMultipleOrFail(
                 affectedPersonen
-                    .slice(start, start + ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE)
+                    .slice(start, start + this.batchSize)
                     .map((affected: RollenerweiterungAffectedPerson) =>
                         createEventPair(affected.personId, affected.kontextIds),
                     ),
@@ -155,7 +162,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
             personIds = await this.personenkontextRepo.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
                 event.organisationId,
                 event.rolleId,
-                ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE,
+                this.batchSize,
                 afterPersonId,
             );
 
@@ -176,7 +183,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
             keepAlive?.();
 
             afterPersonId = personIds.at(-1);
-        } while (personIds.length >= ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE);
+        } while (personIds.length >= this.batchSize);
 
         this.logger.info(`${logPrefix} Published person events for ${publishedCount + excludedPersonIds.size} persons`);
 
