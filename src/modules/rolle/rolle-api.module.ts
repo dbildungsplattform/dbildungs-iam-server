@@ -9,6 +9,7 @@ import { PersonenKontextModule } from '../personenkontext/personenkontext.module
 import { RollenerweiterungController } from './api/rollenerweiterung.controller.js';
 import { ApplyRollenerweiterungService } from './domain/apply-rollenerweiterung-changes.service.js';
 import { InternalRollenerweiterungRepo } from './repo/internal-rollenerweiterung.repo.js';
+import { RollenerweiterungPersonkontextEventFanOutHandler } from './domain/rollenerweiterung-personkontext-event-fan-out.handler.js';
 
 @Module({
     imports: [
@@ -19,7 +20,11 @@ import { InternalRollenerweiterungRepo } from './repo/internal-rollenerweiterung
         PersonenKontextModule,
         LoggerModule.register(RolleApiModule.name),
     ],
-    providers: [ApplyRollenerweiterungService, InternalRollenerweiterungRepo],
+    providers: [
+        ApplyRollenerweiterungService,
+        InternalRollenerweiterungRepo,
+        RollenerweiterungPersonkontextEventFanOutHandler,
+    ],
     controllers: [RolleController, RollenerweiterungController],
 })
 export class RolleApiModule {}
