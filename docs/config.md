@@ -96,6 +96,19 @@ The template files for this are
 - [charts/dbildungs-iam-server/templates/\_dbildungs-iam-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-server-envs.tpl)
 - [charts/dbildungs-iam-server/templates/\_dbildungs-iam-email-server-envs.tpl](../charts/dbildungs-iam-server/templates/_dbildungs-iam-email-server-envs.tpl)
 
+##### Keycloak external-data microservice
+
+Set `keycloakExternalDataMicroserviceAuth.existingSecret` to use a Secret provisioned in the
+same namespace as the backend. It must contain `db-host`, `db-password`, `db-username`,
+`redis-password`, `internal-communication-api-key`, and `secrets-json`. The `secrets-json`
+key must contain a JSON object; use `{}` if there are no file-based overrides.
+
+If `existingSecret` is unset, Helm creates the Secret named by
+`keycloakExternalDataMicroserviceAuth.secretName`. Supply base64-encoded values for
+`database.host`, `database.password`, `database.username`, and the Secret values in
+`keycloakExternalDataMicroserviceAuth` through your deployment's secret management.
+If `secrets_json` is empty, Helm stores an empty JSON object.
+
 ##### Schulconnex Push OIDC
 
 For local development, add the client secret to `SCHULCONNEX.PUSH_OIDC_CLIENT_SECRETS` in

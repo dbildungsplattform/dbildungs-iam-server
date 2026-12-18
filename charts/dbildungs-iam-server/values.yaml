@@ -109,11 +109,12 @@ emailMicroserviceAuth:
   ox_password: ""
 
 keycloakExternalDataMicroserviceAuth:
-  # existingSecret: Refers to a secret already present in the cluster, which is required.
+  # If set, use this Secret in the workload namespace instead of creating one.
   existingSecret: ""
   secretName: dbildungs-iam-server-keycloak-external-data
   secrets_json: ""
   redis_password: ""
+  internal_communication_api_key: ""
 
 ox:
   enabled: false

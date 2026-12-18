@@ -66,7 +66,7 @@ spec:
             name: {{ template "common.names.name" . }}-keycloak-external-data
         - name: secret-volume
           secret:
-            secretName: {{ default .Values.keycloakExternalDataMicroserviceAuth.existingSecret .Values.keycloakExternalDataMicroserviceAuth.secretName }}
+            secretName: {{ include "dbildungs-iam-server-keycloak-external-data-secret-name" . | quote }}
         {{- with .Values.keycloakExternalDataBackend.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
