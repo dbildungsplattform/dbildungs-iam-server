@@ -272,16 +272,24 @@ export class SchulconnexPushHandler {
             return Ok();
         }
 
-        const [person, userLocks, email]: [Option<Person<true>>, UserLock[], Option<PersonEmailResponse>] =
-            await Promise.all([
-                this.personRepo.findById(event.personId),
-                this.userLockRepo.findByPersonId(event.personId),
-                this.emailResolverService.findEmailBySpshPerson(event.personId),
-            ]);
+        const [person, userLocks, emails]: [
+            Option<Person<true>>,
+            UserLock[],
+            Result<Map<PersonID, PersonEmailResponse | undefined>, DomainError>,
+        ] = await Promise.all([
+            this.personRepo.findById(event.personId),
+            this.userLockRepo.findByPersonId(event.personId),
+            this.emailResolverService.findEmailsBySpshPersons([event.personId]),
+        ]);
 
         if (!person) {
             return Err(new SchulconnexPushError(`Person ${event.personId} not found`));
         }
+
+        if (!emails.ok) {
+            return emails;
+        }
+        const email: Option<PersonEmailResponse> = emails.value.get(event.personId);
 
         // Always upsert the person: other authorized kontexte do not prove the person was already pushed,
         // e.g. when several Rollenerweiterungen for the same person are created before their events are processed.

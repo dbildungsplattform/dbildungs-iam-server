@@ -1048,7 +1048,6 @@ describe('SchulconnexPushHandler', () => {
                 person,
                 registry,
             );
-            emailResolverServiceMock.findEmailBySpshPerson.mockResolvedValue(email);
             personRepoMock.findById.mockResolvedValue(person);
             personenkontextRepoMock.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree.mockResolvedValue([
                 extendedKontext.personenkontext.id,
@@ -1199,6 +1198,40 @@ describe('SchulconnexPushHandler', () => {
                     ),
                 );
                 expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            });
+
+            it('should fail without pushing when the email lookup fails', async () => {
+                const error: DomainError = new DomainErrorMock('Email lookup failed');
+                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                    extendedKontext,
+                ]);
+                emailResolverServiceMock.findEmailsBySpshPersons.mockResolvedValueOnce(Err(error));
+
+                const result: Result<void, DomainError> =
+                    await sut.handleRollenerweiterungCreatedPersonkontextEvent(createCreatedEvent());
+
+                expectErrResult(result);
+                expect(result.error).toHaveProperty('details', [error]);
+                expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+                expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+            });
+
+            it('should push without an email when the email lookup succeeds without an address', async () => {
+                personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                    extendedKontext,
+                ]);
+                emailResolverServiceMock.findEmailsBySpshPersons.mockResolvedValueOnce(Ok(new Map()));
+
+                const result: Result<void, DomainError> =
+                    await sut.handleRollenerweiterungCreatedPersonkontextEvent(createCreatedEvent());
+
+                expectOkResult(result);
+                expect(emailResolverServiceMock.findEmailsBySpshPersons).toHaveBeenCalledExactlyOnceWith([person.id]);
+                expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, createPushPersonDto(person));
+                expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                    registry,
+                    createPushKontextDto(extendedKontext, userLocks, undefined),
+                );
             });
 
             it('should stop before pushing kontexte when creating the person fails', async () => {
