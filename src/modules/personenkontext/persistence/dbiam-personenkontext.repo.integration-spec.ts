@@ -2215,6 +2215,19 @@ describe('dbiam Personenkontext Repo', () => {
             expect(result).toEqual([]);
         });
 
+        it('should return empty array when no contexts exist after the cursor', async (): Promise<void> => {
+            const rolle: Rolle<true> = await createRolle();
+            const afterPersonId: PersonID = faker.string.uuid();
+
+            const result: PersonID[] = await sut.findPersonIdsByRolleWithoutKlassePaginated(
+                rolle.id,
+                10,
+                afterPersonId,
+            );
+
+            expect(result).toEqual([]);
+        });
+
         it('should return person IDs with contexts for the specified role', async (): Promise<void> => {
             const person: Person<true> = await createPerson();
             const rolle: Rolle<true> = await createRolle();

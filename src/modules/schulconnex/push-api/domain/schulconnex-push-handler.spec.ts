@@ -1,5 +1,16 @@
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, assert, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import {
+    afterAll,
+    assert,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    type Mock,
+    type MockInstance,
+    vi,
+} from 'vitest';
 
 import { faker } from '@faker-js/faker';
 import { createMock, type DeepMocked } from '../../../../../test/utils/createMock.js';
@@ -701,6 +712,62 @@ describe('SchulconnexPushHandler', () => {
                     `Registry ${registry.id} failed for person ${person.id}`,
                 error,
             );
+        });
+
+        it('should collect unexpected person processing errors', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: Error = new Error('Unexpected person processing failure');
+
+            const runExclusiveSpy: MockInstance<
+                (
+                    personId: PersonID,
+                    operation: () => Promise<Result<void, DomainError>>,
+                ) => Promise<Result<void, DomainError>>
+            > = vi.spyOn(
+                sut as unknown as {
+                    runExclusiveForPerson: (
+                        personId: PersonID,
+                        operation: () => Promise<Result<void, DomainError>>,
+                    ) => Promise<Result<void, DomainError>>;
+                },
+                'runExclusiveForPerson',
+            );
+
+            runExclusiveSpy.mockRejectedValueOnce(error);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id}: Processing failed for person ${person.id}`,
+                error,
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+
+            runExclusiveSpy.mockRestore();
+        });
+
+        it('should stop pushing when resolving emails fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: DomainError = new DomainErrorMock('Email resolution failed');
+
+            emailResolverServiceMock.findEmailsBySpshPersons.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
         });
     });
 
