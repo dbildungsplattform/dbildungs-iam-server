@@ -1165,6 +1165,9 @@ describe('SchulconnexPushHandler', () => {
                     person,
                     registry,
                 );
+                personenkontextRepoMock.findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree.mockResolvedValueOnce(
+                    [directKontext.personenkontext.id],
+                );
                 personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
                     directKontext,
                 ]);
