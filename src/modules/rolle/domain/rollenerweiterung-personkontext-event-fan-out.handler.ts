@@ -163,6 +163,7 @@ export class RollenerweiterungPersonkontextEventFanOutHandler {
             const pairs: LegacyKafkaEventPair[] = personIds
                 .filter((personId: PersonID) => !excludedPersonIds.has(personId))
                 .map((personId: PersonID) => createEventPair(personId));
+            signal?.throwIfAborted();
             const published: Result<void, DomainError> = await this.eventService.publishMultipleOrFail(pairs);
             if (!published.ok) {
                 this.logger.logUnknownAsError(

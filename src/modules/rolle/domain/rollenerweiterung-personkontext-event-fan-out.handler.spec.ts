@@ -324,5 +324,31 @@ describe('RollenerweiterungPersonkontextEventFanOutHandler', () => {
             ).not.toHaveBeenCalled();
             expect(eventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
         });
+
+        it('should not publish when aborted while loading persons', async () => {
+            const controller: AbortController = new AbortController();
+            let resolveQuery: (personIds: PersonID[]) => void = () => {};
+            personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree.mockReturnValueOnce(
+                new Promise((resolve: (personIds: PersonID[]) => void) => {
+                    resolveQuery = resolve;
+                }),
+            );
+
+            const handling: Promise<Result<void, DomainError>> = sut.handleRollenerweiterungCreatedEvent(
+                new RollenerweiterungCreatedEvent(organisationId, rolleId, serviceProviderId),
+                undefined,
+                controller.signal,
+            );
+            await vi.waitFor(() =>
+                expect(
+                    personenkontextRepoMock.findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree,
+                ).toHaveBeenCalledOnce(),
+            );
+            controller.abort(new Error('aborted'));
+            resolveQuery(createPersonIds(1));
+
+            await expect(handling).rejects.toThrow('aborted');
+            expect(eventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
+        });
     });
 });
