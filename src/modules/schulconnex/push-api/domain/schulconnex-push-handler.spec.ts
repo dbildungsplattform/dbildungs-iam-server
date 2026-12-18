@@ -666,6 +666,42 @@ describe('SchulconnexPushHandler', () => {
             expect(adapterMock.upsertPerson).toHaveBeenCalledWith(secondRegistry, createPushPersonDto(person));
             expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(secondRegistry, expectedPushKontext);
         });
+
+        it('should collect thrown errors and continue processing other registries', async (): Promise<void> => {
+            const secondRegistry: SchulconnexPushRegistry<true> = createRegistry('registry-2', 'service-provider-2');
+
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(
+                rolle,
+                [],
+                [registry.serviceProviderId, secondRegistry.serviceProviderId],
+            );
+
+            const error: Error = new Error('Unexpected adapter failure');
+
+            registryRepoMock.findAll.mockResolvedValueOnce([registry, secondRegistry]);
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([
+                persistedKontext,
+            ]);
+
+            adapterMock.upsertPerson.mockRejectedValueOnce(error).mockResolvedValueOnce(Ok());
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(secondRegistry, expectedPushKontext);
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id}: ` +
+                    `Registry ${registry.id} failed for person ${person.id}`,
+                error,
+            );
+        });
     });
 
     describe('handleRolleUpdatedEvent - removed', () => {
