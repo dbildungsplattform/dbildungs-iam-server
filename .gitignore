@@ -91,6 +91,7 @@ web_modules/
 # config files
 config/secrets.json
 config/email-secrets.json
+config/keycloak-external-data-secrets.json
 
 # migration files only used for (integration-)tests
 test-migrations/
