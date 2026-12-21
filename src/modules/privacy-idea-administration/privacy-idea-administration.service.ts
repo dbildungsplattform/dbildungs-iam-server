@@ -548,10 +548,25 @@ export class PrivacyIdeaAdministrationService {
     }
 
     private handleConnectionError(error: AxiosError): never {
-        if (error.code === 'ECONNREFUSED' || error.code === 'ENOTFOUND') {
+        const networkErrorCodes: string[] = [
+            'ECONNREFUSED',
+            'ECONNRESET',
+            'ENOTFOUND',
+            'ETIMEDOUT',
+            'ECONNABORTED',
+            'ERR_NETWORK',
+        ];
+
+        const status: number | undefined = error.response?.status;
+        const unavailable: boolean =
+            (error.code !== undefined && networkErrorCodes.includes(error.code)) ||
+            (status !== undefined && status >= 500);
+
+        if (unavailable) {
+            this.logger.logUnknownAsError('Privacy Idea is unavailable', error);
             throw new PIUnavailableError();
-        } else {
-            throw error;
         }
+
+        throw error;
     }
 }

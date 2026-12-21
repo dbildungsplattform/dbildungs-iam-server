@@ -115,6 +115,12 @@ export const mockConnectionErrorResponse = (): AxiosError => {
     return error;
 };
 
+export const mockHttpErrorResponse = (status: number, code?: string): AxiosError => {
+    const error: AxiosError = new AxiosError(`Mock error`, code);
+    error.response = { status: status, data: {} } as AxiosResponse;
+    return error;
+};
+
 export const mockAxiosErrorResponse = (): AxiosError => {
     const error: AxiosError = new AxiosError(`Mock error`);
     error.code = 'test-error';
@@ -520,6 +526,47 @@ describe(`PrivacyIdeaAdministrationService`, () => {
             httpServiceMock.post.mockReturnValueOnce(throwError(() => mockConnectionErrorResponse()));
 
             await expect(service.getTwoAuthState(`test-user`)).rejects.toThrow(new PIUnavailableError());
+        });
+
+        it.each(['ECONNRESET', 'ENOTFOUND', 'ETIMEDOUT', 'ECONNABORTED', 'ERR_NETWORK'])(
+            `should throw an PIUnavailableError if jwt call to PI causes axios error with %s code`,
+            async (code: string) => {
+                httpServiceMock.post.mockReturnValueOnce(
+                    throwError(() => mockHttpErrorResponse(0, code)),
+                );
+
+                await expect(service.getTwoAuthState(`test-user`)).rejects.toThrow(new PIUnavailableError());
+            },
+        );
+
+        it.each([500, 502, 503, 504])(
+            `should throw an PIUnavailableError if jwt call to PI causes HTTP status %i`,
+            async (status: number) => {
+                httpServiceMock.post.mockReturnValueOnce(throwError(() => mockHttpErrorResponse(status)));
+
+                await expect(service.getTwoAuthState(`test-user`)).rejects.toThrow(new PIUnavailableError());
+            },
+        );
+
+        it.each([400, 401, 404])(
+            `should keep HTTP status %i as an application error`,
+            async (status: number) => {
+                httpServiceMock.post.mockReturnValueOnce(throwError(() => mockHttpErrorResponse(status)));
+
+                await expect(service.getTwoAuthState(`test-user`)).rejects.toThrow(
+                    new TokenStateError(`Error fetching JWT token: ${mockErrorMsg}`),
+                );
+            },
+        );
+
+        it(`should keep an axios error without code or response as an application error`, async () => {
+            httpServiceMock.post.mockReturnValueOnce(
+                throwError(() => new AxiosError(`Mock error`)),
+            );
+
+            await expect(service.getTwoAuthState(`test-user`)).rejects.toThrow(
+                new TokenStateError(`Error fetching JWT token: ${mockErrorMsg}`),
+            );
         });
 
         it(`should throw an PIUnavailableError if user exists call to PI causes axios error with ECONNREFUSED code `, async () => {
