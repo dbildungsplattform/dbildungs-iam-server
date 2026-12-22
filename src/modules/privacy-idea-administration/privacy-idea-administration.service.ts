@@ -555,6 +555,7 @@ export class PrivacyIdeaAdministrationService {
             'ETIMEDOUT',
             'ECONNABORTED',
             'ERR_NETWORK',
+            'ERR_FR_TOO_MANY_REDIRECTS',
         ];
 
         const status: number | undefined = error.response?.status;
@@ -563,7 +564,10 @@ export class PrivacyIdeaAdministrationService {
             (status !== undefined && status >= 500);
 
         if (unavailable) {
-            this.logger.logUnknownAsError('Privacy Idea is unavailable', error);
+            this.logger.logUnknownAsError(
+                `Privacy Idea is unavailable with status '${status}' and code '${error.code}'`,
+                error,
+            );
             throw new PIUnavailableError();
         }
 
