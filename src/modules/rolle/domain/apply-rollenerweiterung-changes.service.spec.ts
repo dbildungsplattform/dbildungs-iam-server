@@ -26,6 +26,8 @@ import { type Rolle } from './rolle.js';
 import { type Rollenerweiterung } from './rollenerweiterung.js';
 import { RollenSystemRecht } from './systemrecht.js';
 import { InternalRollenerweiterungRepo } from '../repo/internal-rollenerweiterung.repo.js';
+import { DBiamPersonenkontextRepo } from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 
 describe('ApplyRollenerweiterungChangesService', () => {
     let service: ApplyRollenerweiterungService;
@@ -34,6 +36,7 @@ describe('ApplyRollenerweiterungChangesService', () => {
     let serviceProviderRepoMock: DeepMocked<ServiceProviderRepo>;
     let rollenerweiterungRepoMock: DeepMocked<InternalRollenerweiterungRepo>;
     let eventServiceMock: DeepMocked<EventRoutingLegacyKafkaService>;
+    let personenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
 
     beforeAll(async () => {
         const module: TestingModule = await Test.createTestingModule({
@@ -59,6 +62,10 @@ describe('ApplyRollenerweiterungChangesService', () => {
                     provide: EventRoutingLegacyKafkaService,
                     useValue: createMock<EventRoutingLegacyKafkaService>(EventRoutingLegacyKafkaService),
                 },
+                {
+                    provide: DBiamPersonenkontextRepo,
+                    useValue: createMock<DBiamPersonenkontextRepo>(DBiamPersonenkontextRepo),
+                },
                 ApplyRollenerweiterungService,
             ],
         }).compile();
@@ -69,10 +76,12 @@ describe('ApplyRollenerweiterungChangesService', () => {
         eventServiceMock = module.get(EventRoutingLegacyKafkaService);
         serviceProviderRepoMock = module.get(ServiceProviderRepo);
         rollenerweiterungRepoMock = module.get(InternalRollenerweiterungRepo);
+        personenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
     }, DEFAULT_TIMEOUT_FOR_TESTCONTAINERS);
 
     beforeEach(() => {
         vi.resetAllMocks();
+        personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson.mockResolvedValue([]);
     });
 
     function createPermissions(
@@ -192,6 +201,12 @@ describe('ApplyRollenerweiterungChangesService', () => {
             rollenerweiterungRepoMock.create.mockResolvedValueOnce(persistedRollenerweiterung);
 
             rollenerweiterungRepoMock.deleteByComposedId.mockResolvedValueOnce(Ok(null));
+            const affectedPersonen: RollenerweiterungAffectedPerson[] = [
+                { personId: faker.string.uuid(), kontextIds: [faker.string.uuid()] },
+            ];
+            personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson.mockResolvedValueOnce(
+                affectedPersonen,
+            );
 
             const body: ApplyRollenerweiterungChangesBodyParams = {
                 addErweiterungenForServiceProviderIds: [serviceProviderIdToAdd],
@@ -224,16 +239,24 @@ describe('ApplyRollenerweiterungChangesService', () => {
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
                 expect.objectContaining({ organisationId, rolleId, serviceProviderId: serviceProviderIdToAdd }),
             );
+            expect(
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson,
+            ).toHaveBeenCalledExactlyOnceWith(organisationId, rolleId);
+            expect(
+                personenkontextRepoMock.findNonKlassenKontexteWithRolleInOrganisationTreeByPerson,
+            ).toHaveBeenCalledBefore(rollenerweiterungRepoMock.deleteByComposedId);
             expect(eventServiceMock.publish).toHaveBeenCalledWith(
                 expect.objectContaining({
                     organisationId,
                     rolleId,
                     serviceProviderId: serviceProviderIdToRemove,
+                    affectedPersonen,
                 }),
                 expect.objectContaining({
                     organisationId,
                     rolleId,
                     serviceProviderId: serviceProviderIdToRemove,
+                    affectedPersonen,
                 }),
             );
         });

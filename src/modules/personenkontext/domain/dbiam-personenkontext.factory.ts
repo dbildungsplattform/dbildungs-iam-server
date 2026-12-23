@@ -7,6 +7,7 @@ import { EmailResolverService } from '../../email-resolver/domain/email-resolver
 import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
 import { PersonRepository } from '../../person/persistence/person.repository.js';
 import { RolleRepo } from '../../rolle/repo/rolle.repo.js';
+import { RollenerweiterungRepo } from '../../rolle/repo/rollenerweiterung.repo.js';
 import { DbiamPersonenkontextBodyParams } from '../api/param/dbiam-personenkontext.body.params.js';
 import { DBiamPersonenkontextRepo } from '../persistence/dbiam-personenkontext.repo.js';
 import { DBiamPersonenkontextRepoInternal } from '../persistence/internal-dbiam-personenkontext.repo.js';
@@ -27,6 +28,7 @@ export class DbiamPersonenkontextFactory {
         private readonly organisationRepo: OrganisationRepository,
         private readonly emailResolverService: EmailResolverService,
         private readonly roleOrganisationValidator: RoleOrganisationAssignmentValidator,
+        private readonly rollenerweiterungRepo: RollenerweiterungRepo,
     ) {}
 
     public createNewPersonenkontexteUpdate(
@@ -53,6 +55,7 @@ export class DbiamPersonenkontextFactory {
             permissions,
             this.emailResolverService,
             this.roleOrganisationValidator,
+            this.rollenerweiterungRepo,
             personalnummer,
         );
     }

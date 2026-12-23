@@ -14,6 +14,7 @@ import {
     ServiceProviderID,
 } from '../../../shared/types/index.js';
 import { Err, Ok } from '../../../shared/util/result.js';
+import { type RollenerweiterungAffectedPerson } from '../../../shared/events/rollenerweiterung-deleted.event.js';
 import { PermittedOrgas } from '../../authentication/domain/person-permissions.js';
 import { Organisation } from '../../organisation/domain/organisation.js';
 import { OrganisationEntity } from '../../organisation/persistence/organisation.entity.js';
@@ -91,6 +92,26 @@ function mapEntityToAggregate(
         entity.befristung,
     );
 }
+
+/**
+ * Parameters: organisation ID, rolle ID. Defines `kontexte` (id, person_id).
+ * UNION (instead of UNION ALL) also terminates on cyclic organisation trees.
+ */
+const NON_KLASSEN_KONTEXTE_WITH_ROLLE_IN_ORGANISATION_TREE_SQL: string = `
+    WITH RECURSIVE organisation_tree AS (
+        SELECT o.id FROM public.organisation o WHERE o.id = ?
+        UNION
+        SELECT c.id FROM public.organisation c INNER JOIN organisation_tree t ON c.administriert_von = t.id
+    ),
+    kontexte AS (
+        SELECT pk.id, pk.person_id
+        FROM public.personenkontext pk
+        INNER JOIN public.organisation o ON o.id = pk.organisation_id
+        WHERE pk.rolle_id = ?
+            AND pk.organisation_id IN (SELECT id FROM organisation_tree)
+            AND o.typ <> '${OrganisationsTyp.KLASSE}'
+    )
+`;
 
 @Injectable()
 export class DBiamPersonenkontextRepo {
@@ -719,6 +740,80 @@ export class DBiamPersonenkontextRepo {
 
         const rows: { person_id: PersonID }[] = await this.em.execute(query, params);
         return rows.map((row: { person_id: PersonID }) => row.person_id);
+    }
+
+    /**
+     * Person IDs with a non-Klasse kontext holding the rolle at the organisation or any organisation below it.
+     * Matches how Rollenerweiterungen apply (see PersonenkontextErweitertVirtualEntity), without Klassen, which are never pushed.
+     * Keyset pagination over person IDs; pass the last returned ID as afterPersonId to get the next batch.
+     */
+    public async findPersonIdsWithNonKlassenKontextWithRolleInOrganisationTree(
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+        count: number,
+        afterPersonId?: PersonID,
+    ): Promise<PersonID[]> {
+        const cursorClause: string = afterPersonId ? 'WHERE pk.person_id > ?' : '';
+        const query: string = `
+            ${NON_KLASSEN_KONTEXTE_WITH_ROLLE_IN_ORGANISATION_TREE_SQL}
+            SELECT DISTINCT pk.person_id AS person_id
+            FROM kontexte pk
+            ${cursorClause}
+            ORDER BY pk.person_id
+            LIMIT ?
+        `;
+
+        const params: (string | number)[] = afterPersonId
+            ? [organisationId, rolleId, afterPersonId, count]
+            : [organisationId, rolleId, count];
+
+        const rows: { person_id: PersonID }[] = await this.em.execute(query, params);
+        return rows.map((row: { person_id: PersonID }) => row.person_id);
+    }
+
+    /**
+     * IDs of the person's non-Klasse kontexte holding the rolle at the organisation or any organisation below it.
+     */
+    public async findNonKlassenKontextIdsOfPersonWithRolleInOrganisationTree(
+        personId: PersonID,
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+    ): Promise<PersonenkontextID[]> {
+        const query: string = `
+            ${NON_KLASSEN_KONTEXTE_WITH_ROLLE_IN_ORGANISATION_TREE_SQL}
+            SELECT pk.id AS id
+            FROM kontexte pk
+            WHERE pk.person_id = ?
+        `;
+
+        const rows: { id: PersonenkontextID }[] = await this.em.execute(query, [organisationId, rolleId, personId]);
+        return rows.map((row: { id: PersonenkontextID }) => row.id);
+    }
+
+    /**
+     * All non-Klasse kontexte holding the rolle at the organisation or any organisation below it, grouped by person.
+     * Used to capture the persons and kontexte a Rollenerweiterung applies to before it is deleted.
+     */
+    public async findNonKlassenKontexteWithRolleInOrganisationTreeByPerson(
+        organisationId: OrganisationID,
+        rolleId: RolleID,
+    ): Promise<RollenerweiterungAffectedPerson[]> {
+        const query: string = `
+            ${NON_KLASSEN_KONTEXTE_WITH_ROLLE_IN_ORGANISATION_TREE_SQL}
+            SELECT pk.person_id AS person_id, array_agg(pk.id ORDER BY pk.id) AS kontext_ids
+            FROM kontexte pk
+            GROUP BY pk.person_id
+            ORDER BY pk.person_id
+        `;
+
+        const rows: { person_id: PersonID; kontext_ids: PersonenkontextID[] }[] = await this.em.execute(query, [
+            organisationId,
+            rolleId,
+        ]);
+        return rows.map((row: { person_id: PersonID; kontext_ids: PersonenkontextID[] }) => ({
+            personId: row.person_id,
+            kontextIds: row.kontext_ids,
+        }));
     }
 
     public async findByPersonAndServiceProviderWithOrgaAndRolle(

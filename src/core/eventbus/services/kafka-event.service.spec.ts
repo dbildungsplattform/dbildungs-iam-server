@@ -17,6 +17,9 @@ import { EventHandlerFailedError } from '../error/handler-failed.error.js';
 import { EventHandlerShutdownError } from '../error/handler-shutdown.error.js';
 import { EventHandlerTimeoutError } from '../error/handler-timeout.error.js';
 import { InvalidKafkaConfigError } from '../error/invalid-kafka-config.error.js';
+import { KafkaPublishError } from '../error/kafka-publish.error.js';
+import { type DomainError } from '../../../shared/error/domain.error.js';
+import { Err, Ok } from '../../../shared/util/result.js';
 
 type Kafka = KafkaJS.Kafka;
 type Consumer = KafkaJS.Consumer;
@@ -412,6 +415,70 @@ describe('KafkaEventService', () => {
             await sut.publishMultiple([new KafkaPersonDeletedEvent('test', 'test')]);
 
             expect(logger.logUnknownAsError).toHaveBeenCalledWith('Error publishing event batch to Kafka', error);
+        });
+    });
+
+    describe('publishMultipleOrFail', () => {
+        it('should resolve with Ok after the batch was sent', async () => {
+            const event: KafkaPersonDeletedEvent = new KafkaPersonDeletedEvent('test', 'test');
+
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([event]);
+
+            expect(result).toEqual(Ok());
+            expect(producer.sendBatch).toHaveBeenCalledExactlyOnceWith({
+                topicMessages: [
+                    {
+                        topic: 'prefix.user-topic',
+                        messages: [
+                            { key: 'test', value: JSON.stringify(event), headers: { eventKey: 'user.deleted' } },
+                        ],
+                    },
+                ],
+            });
+        });
+
+        it('should return Ok without sending for an empty list', async () => {
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([]);
+
+            expect(result).toEqual(Ok());
+            expect(producer.sendBatch).not.toHaveBeenCalled();
+        });
+
+        it('should return an error without sending when an event has no mapping', async () => {
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([
+                new TestEvent(),
+                new KafkaPersonDeletedEvent('test', 'test'),
+            ]);
+
+            expect(result).toEqual(Err(new KafkaPublishError('No mapping found for events: TestEvent')));
+            expect(producer.sendBatch).not.toHaveBeenCalled();
+        });
+
+        it('should return an error when sending the batch fails', async () => {
+            const error: Error = new Error('Producer error');
+            producer.sendBatch.mockRejectedValueOnce(error);
+
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([
+                new KafkaPersonDeletedEvent('test', 'test'),
+            ]);
+
+            expect(result).toEqual(Err(new KafkaPublishError('Could not publish batch of 1 events', [error])));
+        });
+
+        it('should return an error when no producer is available', async () => {
+            const configServiceKafkaDisabled: DeepMocked<ConfigService> = createMock(ConfigService);
+            configServiceKafkaDisabled.getOrThrow.mockReturnValue({
+                ...defaultKafkaConfig,
+                ENABLED: false,
+            } satisfies KafkaConfig);
+            const service: KafkaEventService = new KafkaEventService(logger, kafka, configServiceKafkaDisabled);
+
+            const result: Result<void, DomainError> = await service.publishMultipleOrFail([
+                new KafkaPersonDeletedEvent('test', 'test'),
+            ]);
+
+            expect(result).toEqual(Err(new KafkaPublishError('Kafka producer is not available')));
+            expect(producer.sendBatch).not.toHaveBeenCalled();
         });
     });
 

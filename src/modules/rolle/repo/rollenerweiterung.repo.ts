@@ -7,7 +7,7 @@ import { Err, Ok } from '../../../shared/util/result.js';
 import { RollenArt } from '../domain/rolle.enums.js';
 import { Rollenerweiterung } from '../domain/rollenerweiterung.js';
 import { RollenSystemRecht } from '../domain/systemrecht.js';
-import { InternalRollenerweiterungRepo } from './internal-rollenerweiterung.repo.js';
+import { InternalRollenerweiterungRepo, RollenerweiterungIds } from './internal-rollenerweiterung.repo.js';
 import { PermittedOrgas } from '../../authentication/domain/person-permissions.js';
 
 /**
@@ -138,6 +138,23 @@ export class RollenerweiterungRepo {
                 ),
             ),
         );
+    }
+
+    /**
+     * Returns the ServiceProviders granted by Rollenerweiterungen for each requested organisation and rolle,
+     * including Rollenerweiterungen defined on parent organisations.
+     *
+     * Like findServiceProviderIdsByOrganisationAndRolle, this method does not require ROLLEN_ERWEITERN.
+     * It is used only to describe the effective access of Personenkontexte in events. The calling use case
+     * is responsible for authorizing access to the person.
+     */
+    public async findApplyingServiceProviderIdsByOrganisationAndRolle(
+        query: Array<{
+            organisationId: OrganisationID;
+            rolleId: RolleID;
+        }>,
+    ): Promise<RollenerweiterungIds[]> {
+        return this.internalRollenerweiterungRepo.findApplyingByOrganisationsAndRollen(query);
     }
 
     /**

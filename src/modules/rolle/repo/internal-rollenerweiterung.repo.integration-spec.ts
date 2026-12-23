@@ -25,7 +25,7 @@ import { Rolle } from '../domain/rolle.js';
 import { RollenerweiterungFactory } from '../domain/rollenerweiterung.factory.js';
 import { Rollenerweiterung } from '../domain/rollenerweiterung.js';
 import { RollenerweiterungEntity } from '../entity/rollenerweiterung.entity.js';
-import { InternalRollenerweiterungRepo } from './internal-rollenerweiterung.repo.js';
+import { InternalRollenerweiterungRepo, type RollenerweiterungIds } from './internal-rollenerweiterung.repo.js';
 import { RolleRepo } from './rolle.repo.js';
 
 function makeN<T>(fn: () => T, n: number): Array<T> {
@@ -907,6 +907,68 @@ describe('InternalRollenerweiterungRepo', () => {
             await sut.create(createValidRollenerweiterung(organisation, existingRolleOrError, serviceProvider));
 
             const result: Array<Rollenerweiterung<true>> = await sut.findManyByRolleId(faker.string.uuid());
+
+            expect(result).toEqual([]);
+        });
+    });
+
+    describe('findApplyingByOrganisationsAndRollen', () => {
+        let schule: Organisation<true>;
+        let klasse: Organisation<true>;
+        let otherSchule: Organisation<true>;
+        let rolle: Rolle<true>;
+        let otherRolle: Rolle<true>;
+        let serviceProvider: ServiceProvider<true>;
+
+        beforeEach(async () => {
+            schule = await organisationRepo.save(DoFactory.createOrganisation(false));
+            klasse = await organisationRepo.save(DoFactory.createOrganisation(false, { administriertVon: schule.id }));
+            otherSchule = await organisationRepo.save(DoFactory.createOrganisation(false));
+            const rolleOrError: Rolle<true> | DomainError = await rolleRepo.save(DoFactory.createRolle(false));
+            const otherRolleOrError: Rolle<true> | DomainError = await rolleRepo.save(DoFactory.createRolle(false));
+            if (rolleOrError instanceof DomainError || otherRolleOrError instanceof DomainError) {
+                throw new Error('Failed to create test rollen');
+            }
+            rolle = rolleOrError;
+            otherRolle = otherRolleOrError;
+            serviceProvider = await createAndPersistServiceProvider(em, {
+                merkmale: [ServiceProviderMerkmal.VERFUEGBAR_FUER_ROLLENERWEITERUNG],
+                rollenartenWhitelist: [],
+            });
+            await sut.create(createValidRollenerweiterung(schule, rolle, serviceProvider));
+        });
+
+        it('should return a Rollenerweiterung defined on the requested organisation', async () => {
+            const result: RollenerweiterungIds[] = await sut.findApplyingByOrganisationsAndRollen([
+                { organisationId: schule.id, rolleId: rolle.id },
+            ]);
+
+            expect(result).toEqual([
+                { organisationId: schule.id, rolleId: rolle.id, serviceProviderId: serviceProvider.id },
+            ]);
+        });
+
+        it('should return a Rollenerweiterung of a parent organisation for the requested organisation', async () => {
+            const result: RollenerweiterungIds[] = await sut.findApplyingByOrganisationsAndRollen([
+                { organisationId: klasse.id, rolleId: rolle.id },
+            ]);
+
+            expect(result).toEqual([
+                { organisationId: klasse.id, rolleId: rolle.id, serviceProviderId: serviceProvider.id },
+            ]);
+        });
+
+        it('should only return Rollenerweiterungen matching a requested organisation and rolle pair', async () => {
+            const result: RollenerweiterungIds[] = await sut.findApplyingByOrganisationsAndRollen([
+                { organisationId: schule.id, rolleId: otherRolle.id },
+                { organisationId: otherSchule.id, rolleId: rolle.id },
+            ]);
+
+            expect(result).toEqual([]);
+        });
+
+        it('should return an empty array for an empty query', async () => {
+            const result: RollenerweiterungIds[] = await sut.findApplyingByOrganisationsAndRollen([]);
 
             expect(result).toEqual([]);
         });

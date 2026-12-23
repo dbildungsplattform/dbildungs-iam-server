@@ -1,4 +1,5 @@
 import { faker } from '@faker-js/faker';
+import { PersonenKontextModule } from '../../personenkontext/personenkontext.module.js';
 import { EntityManager, MikroORM } from '@mikro-orm/postgresql';
 import { Test, type TestingModule } from '@nestjs/testing';
 import { type DeepMocked } from '../../../../test/utils/createMock.js';
@@ -51,6 +52,7 @@ describe('ServiceProviderModificationService', () => {
                 DatabaseTestModule.forRoot({ isDatabaseRequired: true }),
                 LoggingTestModule,
                 RolleModule,
+                PersonenKontextModule,
             ],
             providers: [ServiceProviderModificationService, ServiceProviderRepo, ServiceProviderInternalRepo],
         }).compile();
