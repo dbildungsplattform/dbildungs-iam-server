@@ -9,13 +9,13 @@ import { MissingPermissionsError } from '../../../shared/error/index.js';
 import { Ok } from '../../../shared/util/result.js';
 import { OrganisationsTyp } from '../../organisation/domain/organisation.enums.js';
 import { type Organisation } from '../../organisation/domain/organisation.js';
-import { OrganisationRepository } from '../../organisation/persistence/organisation.repository.js';
+import { OrganisationExternalReadRepo } from '../../organisation/persistence/organisation-external-read.repo.js';
 import { type Person } from '../../person/domain/person.js';
-import { PersonRepository } from '../../person/persistence/person.repository.js';
+import { PersonExternalReadRepo } from '../../person/persistence/person-external-read.repo.js';
 import {
-    DBiamPersonenkontextRepo,
     type ExternalPkData,
-} from '../../personenkontext/persistence/dbiam-personenkontext.repo.js';
+    PersonenkontextExternalReadRepo,
+} from '../../personenkontext/persistence/personenkontext-external-read.repo.js';
 import { RollenArt } from '../../rolle/domain/rolle.enums.js';
 import { EmailResolverService } from '../../email-resolver/domain/email-resolver.service.js';
 import { UserExternaldataService } from '../domain/user-externaldata.service.js';
@@ -25,9 +25,9 @@ import { UserinfoController } from './userinfo.controller.js';
 describe('UserinfoController', () => {
     let module: TestingModule;
     let sut: UserinfoController;
-    let personRepoMock: DeepMocked<PersonRepository>;
-    let dbiamPersonenkontextRepoMock: DeepMocked<DBiamPersonenkontextRepo>;
-    let organisationRepoMock: DeepMocked<OrganisationRepository>;
+    let personRepoMock: DeepMocked<PersonExternalReadRepo>;
+    let personenkontextRepoMock: DeepMocked<PersonenkontextExternalReadRepo>;
+    let organisationRepoMock: DeepMocked<OrganisationExternalReadRepo>;
     let emailResolverServiceMock: DeepMocked<EmailResolverService>;
     let cacheManagerMock: { get: ReturnType<typeof vi.fn>; set: ReturnType<typeof vi.fn> };
 
@@ -36,18 +36,18 @@ describe('UserinfoController', () => {
             providers: [
                 UserinfoController,
                 UserExternaldataService,
-                { provide: PersonRepository, useValue: createMock(PersonRepository) },
-                { provide: DBiamPersonenkontextRepo, useValue: createMock(DBiamPersonenkontextRepo) },
-                { provide: OrganisationRepository, useValue: createMock(OrganisationRepository) },
+                { provide: PersonExternalReadRepo, useValue: createMock(PersonExternalReadRepo) },
+                { provide: PersonenkontextExternalReadRepo, useValue: createMock(PersonenkontextExternalReadRepo) },
+                { provide: OrganisationExternalReadRepo, useValue: createMock(OrganisationExternalReadRepo) },
                 { provide: EmailResolverService, useValue: createMock(EmailResolverService) },
                 { provide: CACHE_MANAGER, useValue: { get: vi.fn(), set: vi.fn() } },
             ],
         }).compile();
 
         sut = module.get(UserinfoController);
-        personRepoMock = module.get(PersonRepository);
-        dbiamPersonenkontextRepoMock = module.get(DBiamPersonenkontextRepo);
-        organisationRepoMock = module.get(OrganisationRepository);
+        personRepoMock = module.get(PersonExternalReadRepo);
+        personenkontextRepoMock = module.get(PersonenkontextExternalReadRepo);
+        organisationRepoMock = module.get(OrganisationExternalReadRepo);
         emailResolverServiceMock = module.get(EmailResolverService);
         cacheManagerMock = module.get(CACHE_MANAGER);
     });
@@ -96,8 +96,8 @@ describe('UserinfoController', () => {
         });
 
         personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-        dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([createPkExternalData(keycloakClientId)]);
-        dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+        personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([createPkExternalData(keycloakClientId)]);
+        personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
         emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValue(Ok(undefined));
         const request: Request = createRequest({ sub: keycloakSub, azp: keycloakClientId, access_token: accessToken });
 
@@ -117,8 +117,8 @@ describe('UserinfoController', () => {
         personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(
             DoFactory.createPerson(true, { keycloakUserId: keycloakSub }),
         );
-        dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([createPkExternalData(keycloakClientId)]);
-        dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+        personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([createPkExternalData(keycloakClientId)]);
+        personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
         emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(Ok(undefined));
 
         await sut.getUserinfo(createRequest({ sub: keycloakSub, azp: keycloakClientId, access_token: accessToken }));
@@ -144,8 +144,8 @@ describe('UserinfoController', () => {
         };
 
         personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-        dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([pkExternalData]);
-        dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+        personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([pkExternalData]);
+        personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
         organisationRepoMock.findSchulKennungenVonBehoerden.mockResolvedValueOnce(['schule-kennung']);
         emailResolverServiceMock.findEmailBySpshPersonAsEmailAddressResponse.mockResolvedValueOnce(Ok(undefined));
 
@@ -166,8 +166,8 @@ describe('UserinfoController', () => {
         const person: Person<true> = DoFactory.createPerson(true, { keycloakUserId: keycloakSub });
 
         personRepoMock.findByKeycloakUserId.mockResolvedValueOnce(person);
-        dbiamPersonenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([]);
-        dbiamPersonenkontextRepoMock.findErweiterteSPByPersonId.mockResolvedValueOnce([]);
+        personenkontextRepoMock.findExternalPkData.mockResolvedValueOnce([]);
+        personenkontextRepoMock.findErweiterteServiceProviderByPersonId.mockResolvedValueOnce([]);
 
         await expect(
             sut.getUserinfo(createRequest({ sub: keycloakSub, azp: faker.string.alphanumeric(10) })),

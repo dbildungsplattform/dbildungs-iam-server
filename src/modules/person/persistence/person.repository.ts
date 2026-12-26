@@ -640,6 +640,7 @@ export class PersonRepository {
         return { ok: true, value: undefined };
     }
 
+    /** @deprecated Use PersonExternalReadRepo.findByKeycloakUserId instead */
     public async findByKeycloakUserId(keycloakUserId: string): Promise<Option<Person<true>>> {
         const person: Option<PersonEntity> = await this.em.findOne(PersonEntity, { keycloakUserId });
         if (person) {

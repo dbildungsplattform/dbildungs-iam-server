@@ -6,7 +6,7 @@ import { type App } from 'supertest/types.js';
 import { vi } from 'vitest';
 import { createMock, type DeepMocked } from '../../../../../../test/utils/createMock.js';
 import { ClassLogger } from '../../../../../core/logging/class-logger.js';
-import { EmailAppConfig } from '../../../../../shared/config/email-app.config.js';
+import { HeaderApiKeyConfig } from '../../../../../shared/config/headerapikey.config.js';
 import { InternalCommunicationApiKeyStrategy } from '../../../../passport/internalcommunicationapikey.strategy.js';
 import { CronDeleteEmailsAddressesService } from '../../domain/cron-delete-email-addresses.service.js';
 import { EmailCronController } from './email-cron.controller.js';
@@ -25,8 +25,8 @@ describe('EmailCronController', () => {
             controllers: [EmailCronController],
             providers: [
                 {
-                    provide: EmailAppConfig,
-                    useValue: { HEADER_API_KEY: { INTERNAL_COMMUNICATION_API_KEY: apiKey } },
+                    provide: HeaderApiKeyConfig,
+                    useValue: { INTERNAL_COMMUNICATION_API_KEY: apiKey },
                 },
                 InternalCommunicationApiKeyStrategy,
                 { provide: CronDeleteEmailsAddressesService, useValue: createMock(CronDeleteEmailsAddressesService) },
