@@ -72,6 +72,7 @@ function readPushOidcClientSecrets(): Record<string, string> | undefined {
 
     return secrets.length > 0 ? Object.fromEntries(secrets) : undefined;
 }
+
 function sentinelNodesFromEnv(): RedisSentinelNodeConfig[] | undefined {
     const value: string | undefined = process.env['REDIS_SENTINEL_NODES'];
     if (!value) {

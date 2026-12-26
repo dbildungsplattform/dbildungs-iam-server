@@ -102,6 +102,7 @@ spec:
           envFrom:
             - configMapRef:
                 name: {{ template "common.names.name" . }}
+            {{- include "dbildungs-iam-server-backend-env-from" . | nindent 12 }}
           volumeMounts:
             {{- with .Values.backend.volumeMounts }}
             {{- toYaml . | nindent 12 }}
