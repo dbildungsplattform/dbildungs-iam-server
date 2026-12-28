@@ -1,5 +1,16 @@
 import { Test, type TestingModule } from '@nestjs/testing';
-import { afterAll, assert, beforeAll, beforeEach, describe, expect, it, type Mock, vi } from 'vitest';
+import {
+    afterAll,
+    assert,
+    beforeAll,
+    beforeEach,
+    describe,
+    expect,
+    it,
+    type Mock,
+    type MockInstance,
+    vi,
+} from 'vitest';
 
 import { faker } from '@faker-js/faker';
 import { createMock, type DeepMocked } from '../../../../../test/utils/createMock.js';
@@ -47,6 +58,7 @@ import { SchulconnexPushRegistryRepo } from '../persistence/schulconnex-push-reg
 import { SchulconnexPushHandler } from './schulconnex-push-handler.js';
 import { SchulconnexPushRegistry } from './schulconnex-push-registry.js';
 import { PersonRepository } from '../../../person/persistence/person.repository.js';
+import { RolleUpdatedEvent } from '../../../../shared/events/rolle-updated.event.js';
 
 function createRegistry(id: string, serviceProviderId: string = 'service-provider-1'): SchulconnexPushRegistry<true> {
     return SchulconnexPushRegistry.construct(
@@ -142,6 +154,27 @@ function createPersonRenamedEvent(person: Person<true>): PersonRenamedEvent {
         faker.person.firstName(),
         faker.person.lastName(),
         faker.internet.username(),
+    );
+}
+
+function createRolleUpdatedEvent(
+    rolle: Rolle<true>,
+    oldServiceProviderIds: string[] = [],
+    newServiceProviderIds: string[] = rolle.serviceProviderIds,
+): RolleUpdatedEvent {
+    return new RolleUpdatedEvent(
+        rolle.id,
+        rolle.rollenart,
+        rolle.name,
+        rolle.administeredBySchulstrukturknoten,
+        rolle.merkmale,
+        rolle.systemrechte,
+        newServiceProviderIds,
+        rolle.name,
+        rolle.administeredBySchulstrukturknoten,
+        rolle.merkmale,
+        rolle.systemrechte,
+        oldServiceProviderIds,
     );
 }
 
@@ -309,6 +342,932 @@ describe('SchulconnexPushHandler', () => {
         adapterMock.upsertPersonenkontext.mockResolvedValue(Ok());
         adapterMock.deletePersonenkontext.mockResolvedValue(Ok());
         adapterMock.deletePerson.mockResolvedValue(Ok());
+
+        personRepoMock.findById.mockResolvedValue(person);
+        personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValue([person.id]);
+        personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValue([
+            persistedKontext.personenkontext,
+        ]);
+        personenkontextRepoMock.findKontextIdsByPersonAndServiceProviderErweiterung.mockResolvedValue(new Set());
+    });
+
+    describe('handleRolleUpdatedEvent - added', () => {
+        it('should return without pushing when no service provider was added', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle, [registry.serviceProviderId]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(registryRepoMock.findAll).not.toHaveBeenCalled();
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).not.toHaveBeenCalled();
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should return without pushing when no relevant registry exists', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            registryRepoMock.findAll.mockResolvedValueOnce([createRegistry('registry-2', 'service-provider-2')]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).not.toHaveBeenCalled();
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should return without pushing when no persons are affected', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledWith(
+                rolle.id,
+                100,
+                undefined,
+            );
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should create person before contexts when first relevant context is added', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const pushOrder: string[] = [];
+
+            adapterMock.upsertPerson.mockImplementationOnce((): Promise<Result<void, DomainError>> => {
+                pushOrder.push('person');
+                return Promise.resolve(Ok());
+            });
+
+            adapterMock.upsertPersonenkontext.mockImplementationOnce((): Promise<Result<void, DomainError>> => {
+                pushOrder.push('kontext');
+                return Promise.resolve(Ok());
+            });
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledExactlyOnceWith(registry, createPushPersonDto(person));
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(registry, expectedPushKontext);
+            expect(pushOrder).toEqual(['person', 'kontext']);
+        });
+
+        it('should only create context when person already has relevant contexts', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            const existingPersistedKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                existingKontext,
+                person,
+                registry,
+            );
+
+            existingPersistedKontext.rolle = DoFactory.createRolle(true, {
+                id: 'rolle-2',
+                rollenart: RollenArt.LEHR,
+                serviceProviderIds: [registry.serviceProviderId],
+            });
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                persistedKontext,
+                existingPersistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledExactlyOnceWith(registry, expectedPushKontext);
+        });
+
+        it('should not push context already covered by rollenerweiterung', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personenkontextRepoMock.findKontextIdsByPersonAndServiceProviderErweiterung.mockResolvedValueOnce(
+                new Set<PersonenkontextID>([persistedKontext.personenkontext.id]),
+            );
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should not push contexts belonging to a klasse', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should not create contexts when person creation fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: DomainError = new DomainErrorMock('Person upsert failed');
+
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledOnce();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should return error when context creation fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: DomainError = new DomainErrorMock('Context upsert failed');
+
+            adapterMock.upsertPersonenkontext.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledOnce();
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
+        });
+
+        it('should return error when person cannot be found', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personRepoMock.findById.mockResolvedValueOnce(undefined);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    new SchulconnexPushError(`Person ${person.id} not found`),
+                ]),
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should call keepAlive after push operations and processing the page', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event, keepAlive);
+
+            expectOkResult(result);
+            expect(keepAlive).toHaveBeenCalledTimes(3);
+        });
+
+        it('should push all newly relevant contexts after creating person', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            const secondKontext: PersonenkontextEventKontextData = createKontext('new-kontext-2', {
+                orgaId: 'schule-2',
+                orgaKennung: '7654321',
+            });
+
+            const secondPersistedKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                secondKontext,
+                person,
+                registry,
+            );
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValueOnce([
+                persistedKontext.personenkontext,
+                secondPersistedKontext.personenkontext,
+            ]);
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                persistedKontext,
+                secondPersistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledOnce();
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(
+                registry,
+                createPushKontextDto(persistedKontext, userLocks, email),
+            );
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(
+                registry,
+                createPushKontextDto(secondPersistedKontext, userLocks, email),
+            );
+        });
+
+        it('should continue processing other persons when one person fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            const secondPerson: Person<true> = DoFactory.createPerson(true, {
+                id: 'person-2',
+                vorname: 'Max',
+                familienname: 'Test',
+            });
+
+            const secondKontext: PersonenkontextEventKontextData = createKontext('kontext-2');
+
+            const secondPersistedKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                secondKontext,
+                secondPerson,
+                registry,
+            );
+
+            const error: DomainError = new DomainErrorMock('Person upsert failed');
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([
+                person.id,
+                secondPerson.id,
+            ]);
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValueOnce([
+                persistedKontext.personenkontext,
+                secondPersistedKontext.personenkontext,
+            ]);
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockImplementation(
+                (personId: PersonID): Promise<KontextWithOrgaAndRolle[]> =>
+                    Promise.resolve(personId === person.id ? [persistedKontext] : [secondPersistedKontext]),
+            );
+
+            personRepoMock.findById.mockImplementation(
+                (personId: PersonID): Promise<Option<Person<true>>> =>
+                    Promise.resolve(personId === person.id ? person : secondPerson),
+            );
+
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error)).mockResolvedValueOnce(Ok());
+
+            emailResolverServiceMock.findEmailsBySpshPersons.mockImplementation(
+                (personIds: PersonID[]): Promise<Result<Map<PersonID, PersonEmailResponse | undefined>, DomainError>> =>
+                    Promise.resolve(
+                        Ok(
+                            new Map(
+                                personIds.map((personId: PersonID): [PersonID, PersonEmailResponse] => [
+                                    personId,
+                                    email,
+                                ]),
+                            ),
+                        ),
+                    ),
+            );
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(secondPerson));
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(
+                registry,
+                createPushKontextDto(secondPersistedKontext, userLocks, email),
+            );
+        });
+
+        it('should continue processing other registries when one registry fails', async (): Promise<void> => {
+            const secondRegistry: SchulconnexPushRegistry<true> = createRegistry('registry-2', 'service-provider-2');
+
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(
+                rolle,
+                [],
+                [registry.serviceProviderId, secondRegistry.serviceProviderId],
+            );
+
+            const error: DomainError = new DomainErrorMock('Registry 1 failed');
+
+            registryRepoMock.findAll.mockResolvedValueOnce([registry, secondRegistry]);
+
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error)).mockResolvedValueOnce(Ok());
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([
+                persistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(secondRegistry, createPushPersonDto(person));
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(secondRegistry, expectedPushKontext);
+        });
+
+        it('should collect thrown errors and continue processing other registries', async (): Promise<void> => {
+            const secondRegistry: SchulconnexPushRegistry<true> = createRegistry('registry-2', 'service-provider-2');
+
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(
+                rolle,
+                [],
+                [registry.serviceProviderId, secondRegistry.serviceProviderId],
+            );
+
+            const error: Error = new Error('Unexpected adapter failure');
+
+            registryRepoMock.findAll.mockResolvedValueOnce([registry, secondRegistry]);
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([
+                persistedKontext,
+            ]);
+
+            adapterMock.upsertPerson.mockRejectedValueOnce(error).mockResolvedValueOnce(Ok());
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(secondRegistry, expectedPushKontext);
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id}: ` +
+                    `Registry ${registry.id} failed for person ${person.id}`,
+                error,
+            );
+        });
+
+        it('should collect unexpected person processing errors', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: Error = new Error('Unexpected person processing failure');
+
+            const runExclusiveSpy: MockInstance<
+                (
+                    personId: PersonID,
+                    operation: () => Promise<Result<void, DomainError>>,
+                ) => Promise<Result<void, DomainError>>
+            > = vi.spyOn(
+                sut as unknown as {
+                    runExclusiveForPerson: (
+                        personId: PersonID,
+                        operation: () => Promise<Result<void, DomainError>>,
+                    ) => Promise<Result<void, DomainError>>;
+                },
+                'runExclusiveForPerson',
+            );
+
+            runExclusiveSpy.mockRejectedValueOnce(error);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id}: Processing failed for person ${person.id}`,
+                error,
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+
+            runExclusiveSpy.mockRestore();
+        });
+
+        it('should stop pushing when resolving emails fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const error: DomainError = new DomainErrorMock('Email resolution failed');
+
+            emailResolverServiceMock.findEmailsBySpshPersons.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('handleRolleUpdatedEvent - removed', () => {
+        let removedEvent: RolleUpdatedEvent;
+
+        beforeEach((): void => {
+            removedEvent = createRolleUpdatedEvent(rolle, [registry.serviceProviderId], []);
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValue([person.id]);
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValue([
+                persistedKontext.personenkontext,
+            ]);
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([]);
+            adapterMock.deletePersonenkontext.mockResolvedValue(Ok());
+            adapterMock.deletePerson.mockResolvedValue(Ok());
+        });
+
+        it('should delete context before person when last relevant context is removed', async (): Promise<void> => {
+            const pushOrder: string[] = [];
+
+            adapterMock.deletePersonenkontext.mockImplementationOnce((): Promise<Result<void, DomainError>> => {
+                pushOrder.push('delete-context');
+                return Promise.resolve(Ok());
+            });
+
+            adapterMock.deletePerson.mockImplementationOnce((): Promise<Result<void, DomainError>> => {
+                pushOrder.push('delete-person');
+                return Promise.resolve(Ok());
+            });
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                registry,
+                person.id,
+                persistedKontext.personenkontext.id,
+            );
+            expect(adapterMock.deletePerson).toHaveBeenCalledExactlyOnceWith(registry, person.id);
+            expect(pushOrder).toEqual(['delete-context', 'delete-person']);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should only delete affected context when other relevant contexts remain', async (): Promise<void> => {
+            const otherKontext: PersonenkontextEventKontextData = createKontext('other-kontext', {
+                rolleId: 'rolle-2',
+            });
+
+            const otherPersistedKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                otherKontext,
+                person,
+                registry,
+            );
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                otherPersistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledExactlyOnceWith(
+                registry,
+                person.id,
+                persistedKontext.personenkontext.id,
+            );
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+
+        it('should not delete context when rollenerweiterung keeps it relevant', async (): Promise<void> => {
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                persistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+
+        it('should delete all affected contexts before deleting person', async (): Promise<void> => {
+            const secondKontext: PersonenkontextEventKontextData = createKontext('second-kontext', {
+                orgaId: 'schule-2',
+            });
+
+            const secondPersistedKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                secondKontext,
+                person,
+                registry,
+            );
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValueOnce([
+                persistedKontext.personenkontext,
+                secondPersistedKontext.personenkontext,
+            ]);
+
+            const pushOrder: string[] = [];
+
+            adapterMock.deletePersonenkontext.mockImplementation(
+                (
+                    _registry: SchulconnexPushRegistry<true>,
+                    _personId: PersonID,
+                    kontextId: PersonenkontextID,
+                ): Promise<Result<void, DomainError>> => {
+                    pushOrder.push(`delete-context-${kontextId}`);
+                    return Promise.resolve(Ok());
+                },
+            );
+
+            adapterMock.deletePerson.mockImplementation((): Promise<Result<void, DomainError>> => {
+                pushOrder.push('delete-person');
+                return Promise.resolve(Ok());
+            });
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledTimes(2);
+            expect(adapterMock.deletePerson).toHaveBeenCalledOnce();
+            expect(pushOrder).toEqual([
+                `delete-context-${persistedKontext.personenkontext.id}`,
+                `delete-context-${secondPersistedKontext.personenkontext.id}`,
+                'delete-person',
+            ]);
+        });
+
+        it('should not delete person when context deletion fails', async (): Promise<void> => {
+            const error: DomainError = new DomainErrorMock('Context deletion failed');
+
+            adapterMock.deletePersonenkontext.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(
+                    `[EventID: ${removedEvent.eventID}] Schulconnex push for rolle ${removedEvent.id} failed`,
+                    [error],
+                ),
+            );
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledOnce();
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+
+        it('should return error when person deletion fails', async (): Promise<void> => {
+            const error: DomainError = new DomainErrorMock('Person deletion failed');
+
+            adapterMock.deletePerson.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(
+                    `[EventID: ${removedEvent.eventID}] Schulconnex push for rolle ${removedEvent.id} failed`,
+                    [error],
+                ),
+            );
+            expect(adapterMock.deletePersonenkontext).toHaveBeenCalledOnce();
+            expect(adapterMock.deletePerson).toHaveBeenCalledOnce();
+        });
+
+        it('should not delete anything when no affected contexts exist', async (): Promise<void> => {
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+
+        it('should not delete contexts that remain relevant', async (): Promise<void> => {
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([
+                persistedKontext,
+            ]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+
+        it('should call keepAlive after deleting context, person and processing the page', async (): Promise<void> => {
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent, keepAlive);
+
+            expectOkResult(result);
+            expect(keepAlive).toHaveBeenCalledTimes(3);
+        });
+
+        it('should not process class contexts', async (): Promise<void> => {
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(removedEvent);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.deletePersonenkontext).not.toHaveBeenCalled();
+            expect(adapterMock.deletePerson).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('handleRolleUpdatedEvent - pagination', () => {
+        it('should load the next page using the last person ID as cursor', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            const firstPagePersonIds: PersonID[] = Array.from(
+                { length: 100 },
+                (_value: unknown, index: number): PersonID => `person-${String(index + 1).padStart(3, '0')}`,
+            );
+
+            const secondPagePersonIds: PersonID[] = ['person-101'];
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated
+                .mockResolvedValueOnce(firstPagePersonIds)
+                .mockResolvedValueOnce(secondPagePersonIds);
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValue([]);
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledTimes(2);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenNthCalledWith(
+                1,
+                event.id,
+                100,
+                undefined,
+            );
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenNthCalledWith(
+                2,
+                event.id,
+                100,
+                'person-100',
+            );
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).toHaveBeenCalledTimes(2);
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).toHaveBeenNthCalledWith(
+                1,
+                event.id,
+                firstPagePersonIds,
+            );
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).toHaveBeenNthCalledWith(
+                2,
+                event.id,
+                secondPagePersonIds,
+            );
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should stop pagination when no persons are returned', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledOnce();
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should stop pagination when the page contains fewer persons than the batch size', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated.mockResolvedValueOnce([person.id]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledOnce();
+            expect(personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse).toHaveBeenCalledExactlyOnceWith(
+                event.id,
+                [person.id],
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledOnce();
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledOnce();
+        });
+
+        it('should call keepAlive after processing each page', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const firstPagePersonIds: PersonID[] = Array.from(
+                { length: 100 },
+                (_value: unknown, index: number): PersonID => `person-${String(index + 1).padStart(3, '0')}`,
+            );
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated
+                .mockResolvedValueOnce(firstPagePersonIds)
+                .mockResolvedValueOnce([person.id]);
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse.mockResolvedValue([]);
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValue([]);
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event, keepAlive);
+
+            expectOkResult(result);
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledTimes(2);
+            expect(keepAlive).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+            expect(adapterMock.upsertPersonenkontext).not.toHaveBeenCalled();
+        });
+
+        it('should continue processing the next page when a push fails', async (): Promise<void> => {
+            const event: RolleUpdatedEvent = createRolleUpdatedEvent(rolle);
+
+            const firstPagePersonIds: PersonID[] = Array.from(
+                { length: 100 },
+                (_value: unknown, index: number): PersonID => `person-${String(index + 1).padStart(3, '0')}`,
+            );
+
+            const secondPerson: Person<true> = DoFactory.createPerson(true, {
+                id: 'person-101',
+                vorname: 'Max',
+                familienname: 'Test',
+            });
+
+            const firstKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                createKontext('first-page-kontext'),
+                DoFactory.createPerson(true, { id: firstPagePersonIds[0] }),
+                registry,
+            );
+
+            const secondKontext: KontextWithOrgaAndRolle = createPersistedKontext(
+                createKontext('second-page-kontext'),
+                secondPerson,
+                registry,
+            );
+
+            const error: DomainError = new DomainErrorMock('First page push failed');
+
+            personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated
+                .mockResolvedValueOnce(firstPagePersonIds)
+                .mockResolvedValueOnce([secondPerson.id]);
+
+            personenkontextRepoMock.findByRolleAndPersonIdsWithoutKlasse
+                .mockResolvedValueOnce([firstKontext.personenkontext])
+                .mockResolvedValueOnce([secondKontext.personenkontext]);
+
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockImplementation(
+                (personId: PersonID): Promise<KontextWithOrgaAndRolle[]> => {
+                    if (personId === firstPagePersonIds[0]) {
+                        return Promise.resolve([firstKontext]);
+                    }
+
+                    if (personId === secondPerson.id) {
+                        return Promise.resolve([secondKontext]);
+                    }
+
+                    return Promise.resolve([]);
+                },
+            );
+
+            personRepoMock.findById.mockImplementation((personId: PersonID): Promise<Option<Person<true>>> => {
+                if (personId === firstPagePersonIds[0]) {
+                    return Promise.resolve(DoFactory.createPerson(true, { id: personId }));
+                }
+
+                if (personId === secondPerson.id) {
+                    return Promise.resolve(secondPerson);
+                }
+
+                return Promise.resolve(undefined);
+            });
+
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error)).mockResolvedValueOnce(Ok());
+
+            emailResolverServiceMock.findEmailsBySpshPersons.mockImplementation(
+                (personIds: PersonID[]): Promise<Result<Map<PersonID, PersonEmailResponse | undefined>, DomainError>> =>
+                    Promise.resolve(
+                        Ok(
+                            new Map(
+                                personIds.map((personId: PersonID): [PersonID, PersonEmailResponse] => [
+                                    personId,
+                                    email,
+                                ]),
+                            ),
+                        ),
+                    ),
+            );
+
+            const result: Result<void, DomainError> = await sut.handleRolleUpdatedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(
+                new SchulconnexPushError(`[EventID: ${event.eventID}] Schulconnex push for rolle ${event.id} failed`, [
+                    error,
+                ]),
+            );
+            expect(personenkontextRepoMock.findPersonIdsByRolleWithoutKlassePaginated).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledTimes(2);
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(secondPerson));
+            expect(adapterMock.upsertPersonenkontext).toHaveBeenCalledWith(
+                registry,
+                createPushKontextDto(secondKontext, userLocks, email),
+            );
+        });
+    });
+
+    describe('handlePersonRenamedEvent', () => {
+        it('should log receipt and return without updating person when no registries exist', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(registryRepoMock.findAll).toHaveBeenCalledOnce();
+            expect(personRepoMock.findById).toHaveBeenCalled();
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should return error if person could not be found', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([]);
+            personRepoMock.findById.mockResolvedValueOnce(undefined);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(new SchulconnexPushError(`Person ${person.id} not found`));
+
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should push person update to registry', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(person));
+        });
+
+        it('should not push person update to registry if no contexts exist', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            const secondRegistry: SchulconnexPushRegistry<true> = createRegistry('registry-2', 'service-provider-2');
+            registryRepoMock.findAll.mockResolvedValueOnce([secondRegistry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle.mockResolvedValueOnce([]);
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectOkResult(result);
+            expect(loggerMock.info).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Schulconnex push for person ${person.id}: Received PersonRenamedEvent`,
+            );
+            expect(personenkontextRepoMock.findByPersonAndServiceProviderWithOrgaAndRolle).toHaveBeenCalledTimes(1);
+            expect(adapterMock.upsertPerson).not.toHaveBeenCalled();
+        });
+
+        it('should collect errors if upsert fails', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            const error: DomainError = new DomainErrorMock('Person upsert failed');
+            adapterMock.upsertPerson.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event);
+
+            expectErrResult(result);
+            expect(result.error).toEqual(new SchulconnexPushError(`Could not update Person ${person.id}`, [error]));
+            expect(loggerMock.logUnknownAsError).toHaveBeenCalledWith(
+                `[EventID: ${event.eventID}] Could not update Person ${person.id}`,
+                error,
+            );
+            expect(adapterMock.upsertPerson).toHaveBeenCalledWith(registry, createPushPersonDto(person));
+        });
+
+        it('should call keepAlive', async () => {
+            const event: PersonRenamedEvent = createPersonRenamedEvent(person);
+            registryRepoMock.findAll.mockResolvedValueOnce([registry]);
+            personRepoMock.findById.mockResolvedValueOnce(person);
+            const keepAlive: Mock<() => void> = vi.fn();
+
+            const result: Result<void, DomainError> = await sut.handlePersonRenamedEvent(event, keepAlive);
+
+            expectOkResult(result);
+            expect(keepAlive).toHaveBeenCalled();
+        });
     });
 
     describe('handlePersonRenamedEvent', () => {
