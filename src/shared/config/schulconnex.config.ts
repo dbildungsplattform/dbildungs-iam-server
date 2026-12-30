@@ -19,6 +19,13 @@ export class SchulconnexConfig {
     @IsPositive()
     public readonly PUSH_REQUEST_TIMEOUT_MS!: number;
 
+    /**
+     * Number of persons loaded and published per batch when a Rollenerweiterung event is split into person events.
+     */
+    @IsInt()
+    @IsPositive()
+    public readonly PUSH_ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE!: number;
+
     @IsOptional()
     @ValidateBy({
         name: 'isOidcClientSecretMap',

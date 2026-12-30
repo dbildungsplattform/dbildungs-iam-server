@@ -16,7 +16,7 @@ import { type PersonPermissions } from '../../authentication/domain/person-permi
 import { RollenArt } from '../domain/rolle.enums.js';
 import { type Rollenerweiterung } from '../domain/rollenerweiterung.js';
 import { RollenSystemRecht } from '../domain/systemrecht.js';
-import { InternalRollenerweiterungRepo } from './internal-rollenerweiterung.repo.js';
+import { InternalRollenerweiterungRepo, type RollenerweiterungIds } from './internal-rollenerweiterung.repo.js';
 import { RollenerweiterungRepo } from './rollenerweiterung.repo.js';
 
 describe('RollenerweiterungRepo', () => {
@@ -333,6 +333,23 @@ describe('RollenerweiterungRepo', () => {
 
             expect(result).toEqual([]);
             expect(internalRollenerweiterungRepoMock.findManyByOrganisationAndRolle).toHaveBeenCalledWith([]);
+        });
+    });
+
+    describe('findApplyingServiceProviderIdsByOrganisationAndRolle', () => {
+        it('should delegate to the internal repository without checking permissions', async () => {
+            const query: Array<{ organisationId: OrganisationID; rolleId: RolleID }> = [
+                { organisationId: faker.string.uuid(), rolleId: faker.string.uuid() },
+            ];
+            const applying: RollenerweiterungIds[] = [{ ...query[0]!, serviceProviderId: faker.string.uuid() }];
+            internalRollenerweiterungRepoMock.findApplyingByOrganisationsAndRollen.mockResolvedValueOnce(applying);
+
+            const result: RollenerweiterungIds[] =
+                await sut.findApplyingServiceProviderIdsByOrganisationAndRolle(query);
+
+            expect(result).toEqual(applying);
+            expect(internalRollenerweiterungRepoMock.findApplyingByOrganisationsAndRollen).toHaveBeenCalledWith(query);
+            expect(permissionsMock.hasSystemrechtAtOrganisation).not.toHaveBeenCalled();
         });
     });
 

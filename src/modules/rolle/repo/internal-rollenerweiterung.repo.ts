@@ -160,6 +160,65 @@ export class InternalRollenerweiterungRepo {
         );
     }
 
+    /**
+     * Returns the Rollenerweiterungen which apply to the given organisations and rollen.
+     * Like the PersonenkontextErweitertVirtualEntity, a Rollenerweiterung also applies to all organisations below its organisation.
+     * The returned organisationId is always the requested organisation, not the one the Rollenerweiterung is defined on.
+     */
+    public async findApplyingByOrganisationsAndRollen(
+        query: Array<Pick<Rollenerweiterung<boolean>, 'organisationId' | 'rolleId'>>,
+    ): Promise<RollenerweiterungIds[]> {
+        if (query.length === 0) {
+            return [];
+        }
+
+        const organisationIds: OrganisationID[] = [
+            ...new Set(query.map((entry: Pick<Rollenerweiterung<boolean>, 'organisationId'>) => entry.organisationId)),
+        ];
+        const rolleIds: RolleID[] = [
+            ...new Set(query.map((entry: Pick<Rollenerweiterung<boolean>, 'rolleId'>) => entry.rolleId)),
+        ];
+
+        // UNION (instead of UNION ALL) also terminates on cyclic organisation trees
+        const sql: string = `
+            WITH RECURSIVE ancestor AS (
+                SELECT o.id AS requested_id, o.id AS ancestor_id, o.administriert_von
+                FROM public.organisation o
+                WHERE o.id IN (?)
+                UNION
+                SELECT a.requested_id, p.id, p.administriert_von
+                FROM ancestor a
+                INNER JOIN public.organisation p ON p.id = a.administriert_von
+            )
+            SELECT DISTINCT a.requested_id AS organisation_id, re.rolle_id, re.service_provider_id
+            FROM ancestor a
+            INNER JOIN public.rollenerweiterung re ON re.organisation_id = a.ancestor_id
+            WHERE re.rolle_id IN (?)
+        `;
+
+        const rows: { organisation_id: OrganisationID; rolle_id: RolleID; service_provider_id: ServiceProviderID }[] =
+            await this.em.execute(sql, [organisationIds, rolleIds]);
+
+        return rows
+            .map(
+                (row: {
+                    organisation_id: OrganisationID;
+                    rolle_id: RolleID;
+                    service_provider_id: ServiceProviderID;
+                }): RollenerweiterungIds => ({
+                    organisationId: row.organisation_id,
+                    rolleId: row.rolle_id,
+                    serviceProviderId: row.service_provider_id,
+                }),
+            )
+            .filter((ids: RollenerweiterungIds) =>
+                query.some(
+                    (entry: Pick<Rollenerweiterung<boolean>, 'organisationId' | 'rolleId'>) =>
+                        entry.organisationId === ids.organisationId && entry.rolleId === ids.rolleId,
+                ),
+            );
+    }
+
     public async findManyByRolleId(rolleId: RolleID): Promise<Rollenerweiterung<true>[]> {
         const rollenerweiterungEntities: Loaded<RollenerweiterungEntity>[] = await this.em.find(
             RollenerweiterungEntity,

@@ -21,6 +21,9 @@ import { EventHandlerFailedError } from '../error/handler-failed.error.js';
 import { EventHandlerTimeoutError } from '../error/handler-timeout.error.js';
 import { EventHandlerShutdownError } from '../error/handler-shutdown.error.js';
 import { InvalidKafkaConfigError } from '../error/invalid-kafka-config.error.js';
+import { KafkaPublishError } from '../error/kafka-publish.error.js';
+import { DomainError } from '../../../shared/error/domain.error.js';
+import { Err, Ok } from '../../../shared/util/result.js';
 
 const MAX_POLL_INTERVAL_DEFAULT: number = 300000;
 const HANDLER_TIMEOUT_DEFAULT: number = 60000;
@@ -36,6 +39,11 @@ type KafkaMessage = KafkaJS.KafkaMessage;
 function isRecord(value: unknown): value is Record<string, unknown> {
     return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
+
+type BatchMessages = {
+    topicMessages: KafkaJS.TopicMessages[];
+    unmappedEvents: KafkaEvent[];
+};
 
 @Injectable()
 export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
@@ -241,12 +249,65 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
     }
 
     public async publishMultiple(events: KafkaEvent[]): Promise<void> {
+        const { topicMessages, unmappedEvents }: BatchMessages = this.toTopicMessages(events);
+
+        for (const event of unmappedEvents) {
+            this.logger.error(`(Batch publishing) No mapping found for event: ${event.constructor.name}`);
+        }
+
+        if (topicMessages.length === 0) {
+            return;
+        }
+
+        this.logger.info(`Publishing ${events.length} events to Kafka in one batch`);
+        try {
+            await this.producer?.sendBatch({ topicMessages });
+        } catch (err) {
+            this.logger.logUnknownAsError(`Error publishing event batch to Kafka`, err);
+        }
+    }
+
+    /**
+     * Like publishMultiple, but resolves only after Kafka accepted the batch and reports every failure,
+     * so consumers can avoid acknowledging their source event before the derived events are published.
+     * Nothing is sent if an event has no mapping.
+     */
+    public async publishMultipleOrFail(events: KafkaEvent[]): Promise<Result<void, DomainError>> {
+        const { topicMessages, unmappedEvents }: BatchMessages = this.toTopicMessages(events);
+
+        if (unmappedEvents.length > 0) {
+            return Err(
+                new KafkaPublishError(
+                    `No mapping found for events: ${unmappedEvents.map((event: KafkaEvent) => event.constructor.name).join(', ')}`,
+                ),
+            );
+        }
+
+        if (topicMessages.length === 0) {
+            return Ok();
+        }
+
+        if (!this.producer) {
+            return Err(new KafkaPublishError('Kafka producer is not available'));
+        }
+
+        this.logger.info(`Publishing ${events.length} events to Kafka in one batch`);
+        try {
+            await this.producer.sendBatch({ topicMessages });
+            return Ok();
+        } catch (err) {
+            return Err(new KafkaPublishError(`Could not publish batch of ${events.length} events`, [err]));
+        }
+    }
+
+    private toTopicMessages(events: KafkaEvent[]): BatchMessages {
         const messagesByTopic: Map<string, KafkaJS.Message[]> = new Map();
+        const unmappedEvents: KafkaEvent[] = [];
 
         for (const event of events) {
             const eventKey: KafkaEventKey | undefined = this.findEventKey(event);
             if (!eventKey) {
-                this.logger.error(`(Batch publishing) No mapping found for event: ${event.constructor.name}`);
+                unmappedEvents.push(event);
                 continue;
             }
 
@@ -256,19 +317,11 @@ export class KafkaEventService implements OnModuleInit, OnModuleDestroy {
             messagesByTopic.set(topicWithPrefix, messages);
         }
 
-        if (messagesByTopic.size === 0) {
-            return;
-        }
-
         const topicMessages: KafkaJS.TopicMessages[] = [...messagesByTopic].map(
             ([topic, messages]: [string, KafkaJS.Message[]]) => ({ topic, messages }),
         );
-        this.logger.info(`Publishing ${events.length} events to Kafka in one batch`);
-        try {
-            await this.producer?.sendBatch({ topicMessages });
-        } catch (err) {
-            this.logger.logUnknownAsError(`Error publishing event batch to Kafka`, err);
-        }
+
+        return { topicMessages, unmappedEvents };
     }
 
     private findEventKey(event: KafkaEvent): KafkaEventKey | undefined {

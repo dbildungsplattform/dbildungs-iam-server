@@ -3,6 +3,7 @@ import { RolleController } from './api/rolle.controller.js';
 import { RolleApiModule } from './rolle-api.module.js';
 import { DatabaseTestModule } from '../../../test/utils/database-test.module.js';
 import { CommonTestModule } from '../../../test/utils/common-test.module.js';
+import { RollenerweiterungPersonkontextEventFanOutHandler } from './domain/rollenerweiterung-personkontext-event-fan-out.handler.js';
 
 describe('RolleApiModule', () => {
     let module: TestingModule;
@@ -24,6 +25,12 @@ describe('RolleApiModule', () => {
     describe('when module is initialized', () => {
         it('should resolve RolleController', () => {
             expect(module.get(RolleController)).toBeInstanceOf(RolleController);
+        });
+
+        it('should resolve RollenerweiterungPersonkontextEventFanOutHandler', () => {
+            expect(module.get(RollenerweiterungPersonkontextEventFanOutHandler)).toBeInstanceOf(
+                RollenerweiterungPersonkontextEventFanOutHandler,
+            );
         });
     });
 });

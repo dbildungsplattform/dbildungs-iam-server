@@ -11,6 +11,7 @@ import { type RoleOrganisationAssignmentValidator } from '../../src/modules/pers
 import { type DBiamPersonenkontextRepo } from '../../src/modules/personenkontext/persistence/dbiam-personenkontext.repo.js';
 import { type DBiamPersonenkontextRepoInternal } from '../../src/modules/personenkontext/persistence/internal-dbiam-personenkontext.repo.js';
 import { type RolleRepo } from '../../src/modules/rolle/repo/rolle.repo.js';
+import { type RollenerweiterungRepo } from '../../src/modules/rolle/repo/rollenerweiterung.repo.js';
 import { type IPersonPermissions } from '../../src/shared/permissions/person-permissions.interface.js';
 import { type PersonID } from '../../src/shared/types/index.js';
 
@@ -31,6 +32,7 @@ export function createPersonenkontexteUpdateMock(): MockedObject<Personenkontext
         null as unknown as IPersonPermissions,
         null as unknown as EmailResolverService,
         null as unknown as RoleOrganisationAssignmentValidator,
+        null as unknown as RollenerweiterungRepo,
     );
     return vi.mockObject(personenkontexteUpdate);
 }

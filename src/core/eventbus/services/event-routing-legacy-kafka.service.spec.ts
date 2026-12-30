@@ -11,6 +11,9 @@ import { LoggingTestModule } from '../../../../test/utils/index.js';
 import { BaseEvent } from '../../../shared/events/base-event.js';
 import { type KafkaEvent } from '../../../shared/events/kafka-event.js';
 import { ClassLogger } from '../../logging/class-logger.js';
+import { KafkaPublishError } from '../error/kafka-publish.error.js';
+import { type DomainError } from '../../../shared/error/domain.error.js';
+import { Err, Ok } from '../../../shared/util/result.js';
 
 function flushPromises(): Promise<void> {
     return new Promise((resolve: (value: void | PromiseLike<void>) => void) => {
@@ -184,6 +187,42 @@ describe('EventRoutingLegacyKafkaService', () => {
             await flushPromises();
 
             expect(logger.logUnknownAsError).toHaveBeenCalledWith('Failed publishing kafka event batch', error);
+        });
+    });
+    describe('publishMultipleOrFail', () => {
+        it('should return the result of the kafka batch when kafka is enabled', async () => {
+            await setupModule(true);
+            const legacyEvent: DeepMocked<BaseEvent> = createMock(BaseEventMock);
+            const kafkaEvent: DeepMocked<KafkaEvent> = createMock(KafkaEventMock);
+            const error: DomainError = new KafkaPublishError('Kafka batch failed');
+            kafkaEventServiceMock.publishMultipleOrFail.mockResolvedValueOnce(Err(error));
+
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([{ legacyEvent, kafkaEvent }]);
+
+            expect(result).toEqual(Err(error));
+            expect(kafkaEventServiceMock.publishMultipleOrFail).toHaveBeenCalledExactlyOnceWith([kafkaEvent]);
+            expect(eventServiceMock.publish).not.toHaveBeenCalled();
+        });
+
+        it('should publish the legacy events and return Ok when kafka is disabled', async () => {
+            await setupModule(false);
+            const legacyEvent: DeepMocked<BaseEvent> = createMock(BaseEventMock);
+            const kafkaEvent: DeepMocked<KafkaEvent> = createMock(KafkaEventMock);
+
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([{ legacyEvent, kafkaEvent }]);
+
+            expect(result).toEqual(Ok());
+            expect(eventServiceMock.publish).toHaveBeenCalledExactlyOnceWith(legacyEvent);
+            expect(kafkaEventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
+        });
+
+        it('should return Ok without publishing for an empty list', async () => {
+            await setupModule(true);
+
+            const result: Result<void, DomainError> = await sut.publishMultipleOrFail([]);
+
+            expect(result).toEqual(Ok());
+            expect(kafkaEventServiceMock.publishMultipleOrFail).not.toHaveBeenCalled();
         });
     });
 });

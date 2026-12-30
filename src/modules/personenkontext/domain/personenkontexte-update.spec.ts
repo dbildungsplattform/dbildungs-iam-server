@@ -26,6 +26,9 @@ import { type Rolle } from '../../rolle/domain/rolle.js';
 import { RollenmerkmalSystemrechtPaar } from '../../rolle/domain/rollenmerkmal-systemrecht-paar.js';
 import { RollenSystemRecht } from '../../rolle/domain/systemrecht.js';
 import { RolleRepo } from '../../rolle/repo/rolle.repo.js';
+import { RollenerweiterungRepo } from '../../rolle/repo/rollenerweiterung.repo.js';
+import { type PersonenkontextUpdatedEvent } from '../../../shared/events/personenkontext-updated.event.js';
+import { type PersonenkontextEventKontextData } from '../../../shared/events/personenkontext-event.types.js';
 import { DbiamPersonenkontextBodyParams } from '../api/param/dbiam-personenkontext.body.params.js';
 import { DBiamPersonenkontextRepo } from '../persistence/dbiam-personenkontext.repo.js';
 import { DBiamPersonenkontextRepoInternal } from '../persistence/internal-dbiam-personenkontext.repo.js';
@@ -87,6 +90,7 @@ describe('PersonenkontexteUpdate', () => {
     let pk2: Personenkontext<true>;
     let personPermissionsMock: PersonPermissionsMock;
     let rolleRepoMock: DeepMocked<RolleRepo>;
+    let rollenerweiterungRepoMock: DeepMocked<RollenerweiterungRepo>;
     let loggerMock: DeepMocked<ClassLogger>;
 
     beforeAll(async () => {
@@ -116,6 +120,10 @@ describe('PersonenkontexteUpdate', () => {
                 {
                     provide: RolleRepo,
                     useValue: createMock(RolleRepo),
+                },
+                {
+                    provide: RollenerweiterungRepo,
+                    useValue: createMock(RollenerweiterungRepo),
                 },
                 {
                     provide: EventRoutingLegacyKafkaService,
@@ -195,6 +203,7 @@ describe('PersonenkontexteUpdate', () => {
         );
         personPermissionsMock = new PersonPermissionsMock();
         rolleRepoMock = module.get(RolleRepo);
+        rollenerweiterungRepoMock = module.get(RollenerweiterungRepo);
         loggerMock = module.get(ClassLogger);
     });
 
@@ -208,6 +217,7 @@ describe('PersonenkontexteUpdate', () => {
             RoleOrganisationAssignmentValidator,
         );
         roleOrganisationValidator.checkReferences.mockResolvedValue(Ok(undefined));
+        rollenerweiterungRepoMock.findApplyingServiceProviderIdsByOrganisationAndRolle.mockResolvedValue([]);
     });
 
     it('should be defined', () => {
@@ -497,6 +507,62 @@ describe('PersonenkontexteUpdate', () => {
 
                 expect(updateResult).toBeInstanceOf(Array);
                 expect(personRepoMock.syncOrgUnassignmentDate).toHaveBeenCalledWith(personId);
+            });
+
+            it('should publish the ServiceProviders of the rolle and of applying Rollenerweiterungen per kontext', async () => {
+                dBiamPersonenkontextRepoMock.find.mockResolvedValue(null);
+                dBiamPersonenkontextRepoMock.find.mockResolvedValueOnce(pk1);
+                dBiamPersonenkontextRepoMock.find.mockResolvedValueOnce(null);
+                dBiamPersonenkontextRepoMock.findByPerson.mockResolvedValueOnce([pk1]);
+                dBiamPersonenkontextRepoMock.findByPerson.mockResolvedValueOnce([pk1, pk2]);
+                dBiamPersonenkontextRepoMock.findByPerson.mockResolvedValueOnce([pk1, pk2]);
+                const mapRollen: Map<string, Rolle<true>> = new Map<string, Rolle<true>>([
+                    [
+                        pk1.rolleId,
+                        DoFactory.createRolle(true, {
+                            id: pk1.rolleId,
+                            rollenart: RollenArt.LEHR,
+                            serviceProviderIds: ['direct-sp'],
+                        }),
+                    ],
+                    [
+                        pk2.rolleId,
+                        DoFactory.createRolle(true, {
+                            id: pk2.rolleId,
+                            rollenart: RollenArt.LEHR,
+                            serviceProviderIds: [],
+                        }),
+                    ],
+                ]);
+                rolleRepoMock.findByIds.mockResolvedValue(mapRollen);
+                organisationRepoMock.findByIds.mockResolvedValue(
+                    new Map<string, Organisation<true>>([
+                        [pk1.organisationId, DoFactory.createOrganisation(true, { id: pk1.organisationId })],
+                        [pk2.organisationId, DoFactory.createOrganisation(true, { id: pk2.organisationId })],
+                    ]),
+                );
+                personRepoMock.findById.mockResolvedValue(DoFactory.createPerson(true, { id: personId }));
+                dBiamPersonenkontextRepoInternalMock.save.mockResolvedValueOnce(pk1);
+                dBiamPersonenkontextRepoInternalMock.save.mockResolvedValueOnce(pk2);
+                rollenerweiterungRepoMock.findApplyingServiceProviderIdsByOrganisationAndRolle.mockResolvedValueOnce([
+                    { organisationId: pk1.organisationId, rolleId: pk1.rolleId, serviceProviderId: 'direct-sp' },
+                    { organisationId: pk2.organisationId, rolleId: pk2.rolleId, serviceProviderId: 'erweitert-sp' },
+                ]);
+
+                await sut.update();
+
+                const publishMock: DeepMocked<EventRoutingLegacyKafkaService>['publish'] =
+                    module.get<DeepMocked<EventRoutingLegacyKafkaService>>(EventRoutingLegacyKafkaService).publish;
+                const event: PersonenkontextUpdatedEvent = publishMock.mock.calls.at(
+                    -1,
+                )![0] as PersonenkontextUpdatedEvent;
+                const serviceProviderIdsByKontext: Record<string, string[] | undefined> = Object.fromEntries(
+                    event.currentKontexte.map((pk: PersonenkontextEventKontextData) => [pk.id, pk.serviceProviderIds]),
+                );
+                expect(serviceProviderIdsByKontext).toEqual({
+                    [pk1.id]: ['direct-sp'],
+                    [pk2.id]: ['erweitert-sp'],
+                });
             });
         });
 

@@ -31,7 +31,7 @@
         "USE_TLS": false,
         "SENTINEL_ENABLED": true,
         "SENTINEL_MASTER_NAME": "valkeyha",
-        "SENTINEL_NODES": [{"HOST":"dbildungs-iam-valkey.spsh.svc.cluster.local","PORT":26379}],
+        "SENTINEL_NODES": [{ "HOST": "dbildungs-iam-valkey.spsh.svc.cluster.local", "PORT": 26379 }],
         "SENTINEL_USE_TLS": false
     },
     "LDAP": {
@@ -114,9 +114,7 @@
         "SSL_KEY_PATH": "/tls/client-key.pem"
     },
     "PORTAL": {
-        "ROLLENART_ALLOWLIST_FUER_SYSTEMRECHT_EINGESCHRAENKT_NEUE_BENUTZER_ERSTELLEN": [
-            "LERN"
-        ]
+        "ROLLENART_ALLOWLIST_FUER_SYSTEMRECHT_EINGESCHRAENKT_NEUE_BENUTZER_ERSTELLEN": ["LERN"]
     },
     "EMAIL_MICROSERVICE": {
         "ENDPOINT": "http://dbildungs-iam-server-email-backend:80/"
@@ -125,6 +123,7 @@
         "LIMIT_PERSONENINFO": 2500,
         "PUSH_MAX_ATTEMPTS": 5,
         "PUSH_RETRY_DELAY_MS": 15000,
-        "PUSH_REQUEST_TIMEOUT_MS": 30000
+        "PUSH_REQUEST_TIMEOUT_MS": 30000,
+        "PUSH_ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE": 1000
     }
 }

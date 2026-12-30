@@ -165,6 +165,7 @@ describe('configloader', () => {
                     PUSH_MAX_ATTEMPTS: 5,
                     PUSH_RETRY_DELAY_MS: 15000,
                     PUSH_REQUEST_TIMEOUT_MS: 30000,
+                    PUSH_ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: 1000,
                 },
             };
 
@@ -493,6 +494,7 @@ describe('configloader', () => {
                     PUSH_MAX_ATTEMPTS: 5,
                     PUSH_RETRY_DELAY_MS: 15000,
                     PUSH_REQUEST_TIMEOUT_MS: 30000,
+                    PUSH_ROLLENERWEITERUNG_FAN_OUT_BATCH_SIZE: 1000,
                 },
             };
 

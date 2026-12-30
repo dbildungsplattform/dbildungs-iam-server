@@ -22,7 +22,9 @@ import { KafkaPersonLdapSyncEvent } from '../../../shared/events/kafka-person-ld
 import { KafkaPersonRenamedEvent } from '../../../shared/events/kafka-person-renamed-event.js';
 import { KafkaPersonenkontextUpdatedEvent } from '../../../shared/events/kafka-personenkontext-updated.event.js';
 import { KafkaRolleUpdatedEvent } from '../../../shared/events/kafka-rolle-updated.event.js';
+import { KafkaRollenerweiterungCreatedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-created-personkontext.event.js';
 import { KafkaRollenerweiterungCreatedEvent } from '../../../shared/events/kafka-rollenerweiterung-created.event.js';
+import { KafkaRollenerweiterungDeletedPersonkontextEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted-personkontext.event.js';
 import { KafkaRollenerweiterungDeletedEvent } from '../../../shared/events/kafka-rollenerweiterung-deleted.event.js';
 import { KafkaSchuleCreatedEvent } from '../../../shared/events/kafka-schule-created.event.js';
 import { KafkaSchuleItslearningEnabledEvent } from '../../../shared/events/kafka-schule-itslearning-enabled.event.js';
@@ -47,6 +49,8 @@ export type KafkaEventKey =
     | 'user.modified.email'
     | 'user.modified.locks'
     | 'user.modified.personenkontexte'
+    | 'user.rollenerweiterung.created'
+    | 'user.rollenerweiterung.deleted'
     | 'user.synced'
     | 'user.email.disabled_generated'
     | 'user.email.already_exists'
@@ -121,6 +125,16 @@ export const KafkaEventMapping: Record<KafkaEventKey, KafkaEventMappingEntry> = 
     },
     'user.modified.personenkontexte': {
         eventClass: KafkaPersonenkontextUpdatedEvent,
+        topic: 'user-topic',
+        topicDlq: 'user-dlq-topic',
+    },
+    'user.rollenerweiterung.created': {
+        eventClass: KafkaRollenerweiterungCreatedPersonkontextEvent,
+        topic: 'user-topic',
+        topicDlq: 'user-dlq-topic',
+    },
+    'user.rollenerweiterung.deleted': {
+        eventClass: KafkaRollenerweiterungDeletedPersonkontextEvent,
         topic: 'user-topic',
         topicDlq: 'user-dlq-topic',
     },
